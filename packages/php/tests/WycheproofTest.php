@@ -82,7 +82,7 @@ final class WycheproofTest extends TestCase
                 self::assertSame(1 + Pqc::SEAL_OVERHEAD, \strlen(Pqc::seal($key, 'pqc/wycheproof/v1', '', 'm')), "tcId {$test['tcId']}");
                 ++$counts['accepted'];
             } else {
-                VectorsTest::assertErrorName('InvalidKey', static fn () => Pqc::seal($key, 'pqc/wycheproof/v1', '', 'm'));
+                VectorsTest::assertErrorName('InvalidKey', static fn() => Pqc::seal($key, 'pqc/wycheproof/v1', '', 'm'));
                 ++$counts['refused'];
                 // A refused key of the right length can only have failed the content
                 // (modulus) check; the others already fail the length check.

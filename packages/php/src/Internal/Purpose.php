@@ -16,9 +16,7 @@ final class Purpose
 {
     private const PRINTABLE = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
 
-    private function __construct()
-    {
-    }
+    private function __construct() {}
 
     /**
      * Returns the length byte used in the HPKE aad.

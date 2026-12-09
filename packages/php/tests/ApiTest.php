@@ -32,7 +32,7 @@ final class ApiTest extends TestCase
         $class = new \ReflectionClass(Pqc::class);
         self::assertTrue($class->isFinal());
         $methods = \array_map(
-            static fn (\ReflectionMethod $m) => $m->getName(),
+            static fn(\ReflectionMethod $m) => $m->getName(),
             $class->getMethods(\ReflectionMethod::IS_PUBLIC),
         );
         \sort($methods);
@@ -51,7 +51,7 @@ final class ApiTest extends TestCase
     {
         self::assertSame(
             ['InvalidPurpose', 'InvalidKey', 'UnsupportedSuite', 'Malformed', 'VerifyFailed', 'RandomnessUnavailable'],
-            \array_map(static fn (PqcError $e) => $e->value, PqcError::cases()),
+            \array_map(static fn(PqcError $e) => $e->value, PqcError::cases()),
         );
         $e = new PqcException(PqcError::VerifyFailed);
         self::assertSame('VerifyFailed', $e->errorName());
@@ -76,8 +76,8 @@ final class ApiTest extends TestCase
     {
         [$pk, , $message, $signature] = self::signature();
         $calls = [
-            static fn () => Pqc::seal(self::kemPublicKey(), $purpose, '', 'x'),
-            static fn () => Pqc::verify($pk, $purpose, $message, $signature),
+            static fn() => Pqc::seal(self::kemPublicKey(), $purpose, '', 'x'),
+            static fn() => Pqc::verify($pk, $purpose, $message, $signature),
         ];
         foreach ($calls as $i => $call) {
             try {
@@ -95,7 +95,7 @@ final class ApiTest extends TestCase
     {
         $pk = self::kemPublicKey();
         foreach (['', \substr($pk, 0, 1215), $pk . "\x00", \substr($pk, 0, 1184), \str_repeat("\x00", 1984)] as $key) {
-            VectorsTest::assertErrorName('InvalidKey', static fn () => Pqc::seal($key, 'pqc/api/v1', '', 'x'));
+            VectorsTest::assertErrorName('InvalidKey', static fn() => Pqc::seal($key, 'pqc/api/v1', '', 'x'));
         }
     }
 
@@ -114,31 +114,31 @@ final class ApiTest extends TestCase
             Repo::unhex('ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f'), // u = p - 1
         ];
         foreach ($lowOrder as $x25519) {
-            VectorsTest::assertErrorName('InvalidKey', static fn () => Pqc::seal($mlkem . $x25519, 'pqc/api/v1', '', 'x'));
+            VectorsTest::assertErrorName('InvalidKey', static fn() => Pqc::seal($mlkem . $x25519, 'pqc/api/v1', '', 'x'));
         }
     }
 
     public function testSealPrecedence(): void
     {
         // purpose before key length before key content
-        VectorsTest::assertErrorName('InvalidPurpose', static fn () => Pqc::seal('', '', '', 'x'));
-        VectorsTest::assertErrorName('InvalidKey', static fn () => Pqc::seal(\str_repeat("\xff", 1215), 'p', '', 'x'));
-        VectorsTest::assertErrorName('InvalidKey', static fn () => Pqc::seal(\str_repeat("\xff", 1216), 'p', '', 'x'));
+        VectorsTest::assertErrorName('InvalidPurpose', static fn() => Pqc::seal('', '', '', 'x'));
+        VectorsTest::assertErrorName('InvalidKey', static fn() => Pqc::seal(\str_repeat("\xff", 1215), 'p', '', 'x'));
+        VectorsTest::assertErrorName('InvalidKey', static fn() => Pqc::seal(\str_repeat("\xff", 1216), 'p', '', 'x'));
     }
 
     public function testVerifyPrecedence(): void
     {
         [$pk, $purpose, $message, $signature] = self::signature();
         $badSuite = "\x00\x01" . \substr($signature, 2);
-        VectorsTest::assertErrorName('InvalidPurpose', static fn () => Pqc::verify(\substr($pk, 1), '', $message, ''));
-        VectorsTest::assertErrorName('InvalidKey', static fn () => Pqc::verify(\substr($pk, 1), $purpose, $message, ''));
-        VectorsTest::assertErrorName('InvalidKey', static fn () => Pqc::verify($pk . 'x', $purpose, $message, $signature));
-        VectorsTest::assertErrorName('Malformed', static fn () => Pqc::verify($pk, $purpose, $message, "\x01"));
-        VectorsTest::assertErrorName('UnsupportedSuite', static fn () => Pqc::verify($pk, $purpose, $message, "\x00\x01"));
-        VectorsTest::assertErrorName('UnsupportedSuite', static fn () => Pqc::verify($pk, $purpose, $message, $badSuite . 'x'));
-        VectorsTest::assertErrorName('Malformed', static fn () => Pqc::verify($pk, $purpose, $message, "\x01\x01"));
-        VectorsTest::assertErrorName('Malformed', static fn () => Pqc::verify($pk, $purpose, $message, \substr($signature, 0, -1)));
-        VectorsTest::assertErrorName('Malformed', static fn () => Pqc::verify($pk, $purpose, $message, $signature . "\x00"));
+        VectorsTest::assertErrorName('InvalidPurpose', static fn() => Pqc::verify(\substr($pk, 1), '', $message, ''));
+        VectorsTest::assertErrorName('InvalidKey', static fn() => Pqc::verify(\substr($pk, 1), $purpose, $message, ''));
+        VectorsTest::assertErrorName('InvalidKey', static fn() => Pqc::verify($pk . 'x', $purpose, $message, $signature));
+        VectorsTest::assertErrorName('Malformed', static fn() => Pqc::verify($pk, $purpose, $message, "\x01"));
+        VectorsTest::assertErrorName('UnsupportedSuite', static fn() => Pqc::verify($pk, $purpose, $message, "\x00\x01"));
+        VectorsTest::assertErrorName('UnsupportedSuite', static fn() => Pqc::verify($pk, $purpose, $message, $badSuite . 'x'));
+        VectorsTest::assertErrorName('Malformed', static fn() => Pqc::verify($pk, $purpose, $message, "\x01\x01"));
+        VectorsTest::assertErrorName('Malformed', static fn() => Pqc::verify($pk, $purpose, $message, \substr($signature, 0, -1)));
+        VectorsTest::assertErrorName('Malformed', static fn() => Pqc::verify($pk, $purpose, $message, $signature . "\x00"));
     }
 
     /** One flipped bit anywhere in the signature, the message or the public key is refused. */
@@ -146,15 +146,15 @@ final class ApiTest extends TestCase
     {
         [$pk, $purpose, $message, $signature] = self::signature();
         Pqc::verify($pk, $purpose, $message, $signature);
-        $flip = static fn (string $s, int $i) => \substr_replace($s, \chr(\ord($s[$i]) ^ 0x01), $i, 1);
+        $flip = static fn(string $s, int $i) => \substr_replace($s, \chr(\ord($s[$i]) ^ 0x01), $i, 1);
         foreach ([2, 3, 1000, 2 + 3309 - 1, 2 + 3309, 3374] as $i) {
-            VectorsTest::assertErrorName('VerifyFailed', static fn () => Pqc::verify($pk, $purpose, $message, $flip($signature, $i)));
+            VectorsTest::assertErrorName('VerifyFailed', static fn() => Pqc::verify($pk, $purpose, $message, $flip($signature, $i)));
         }
         foreach ([0, 1951, 1952, 1983] as $i) {
-            VectorsTest::assertErrorName('VerifyFailed', static fn () => Pqc::verify($flip($pk, $i), $purpose, $message, $signature));
+            VectorsTest::assertErrorName('VerifyFailed', static fn() => Pqc::verify($flip($pk, $i), $purpose, $message, $signature));
         }
-        VectorsTest::assertErrorName('VerifyFailed', static fn () => Pqc::verify($pk, $purpose, $flip($message, 0), $signature));
-        VectorsTest::assertErrorName('VerifyFailed', static fn () => Pqc::verify($pk, $flip($purpose, 0), $message, $signature));
+        VectorsTest::assertErrorName('VerifyFailed', static fn() => Pqc::verify($pk, $purpose, $flip($message, 0), $signature));
+        VectorsTest::assertErrorName('VerifyFailed', static fn() => Pqc::verify($pk, $flip($purpose, 0), $message, $signature));
     }
 
     public function testErrorMessagesContainNoInputBytes(): void

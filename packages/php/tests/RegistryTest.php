@@ -68,7 +68,7 @@ final class RegistryTest extends TestCase
                 continue;
             }
             $id = \pack('n', \hexdec(\substr($suite['id'], 2)));
-            VectorsTest::assertErrorName('UnsupportedSuite', static fn () => Pqc::verify($publicKey, $purpose, $message, $id . \substr($signature, 2)));
+            VectorsTest::assertErrorName('UnsupportedSuite', static fn() => Pqc::verify($publicKey, $purpose, $message, $id . \substr($signature, 2)));
         }
     }
 }

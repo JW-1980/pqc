@@ -28,9 +28,7 @@ final class Hpke
     private const KEY_LENGTH = 32;
     private const NONCE_LENGTH = 12;
 
-    private function __construct()
-    {
-    }
+    private function __construct() {}
 
     /**
      * Key and base nonce for mode_base (RFC 9180 §5.1 KeySchedule).

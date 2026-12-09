@@ -43,9 +43,7 @@ final class Pqc
 
     private static ?Kem $kem = null;
 
-    private function __construct()
-    {
-    }
+    private function __construct() {}
 
     /**
      * Seals `$plaintext` to `$publicKey` (1216 bytes) for `$purpose`, authenticating `$aad`.

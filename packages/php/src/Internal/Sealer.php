@@ -28,9 +28,7 @@ final class Sealer
     public const ENC_LENGTH = 1120;
     public const SHARED_SECRET_LENGTH = 32;
 
-    private function __construct()
-    {
-    }
+    private function __construct() {}
 
     /** @throws PqcException */
     public static function seal(Kem $kem, string $publicKey, string $purpose, string $aad, string $plaintext): string

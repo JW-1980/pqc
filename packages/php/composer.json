@@ -12,6 +12,7 @@
         "paragonie/pqcrypto_compat": "0.4.0"
     },
     "require-dev": {
+        "laravel/pint": "1.32.3",
         "phpunit/phpunit": "12.5.48"
     },
     "autoload": {

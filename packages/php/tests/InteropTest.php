@@ -102,9 +102,9 @@ final class InteropTest extends TestCase
     public function testPhpRejectsTamperedRustSignatures(): void
     {
         [$pk, $purpose, $m1, $s1] = self::rustSignatures()[0];
-        $mldsa = static fn (string $s) => \substr($s, 2, 3309);
-        $ed = static fn (string $s) => \substr($s, -64);
-        $flip = static fn (string $s, int $i) => \substr_replace($s, \chr(\ord($s[$i]) ^ 0x80), $i, 1);
+        $mldsa = static fn(string $s) => \substr($s, 2, 3309);
+        $ed = static fn(string $s) => \substr($s, -64);
+        $flip = static fn(string $s, int $i) => \substr_replace($s, \chr(\ord($s[$i]) ^ 0x80), $i, 1);
         $cases = [
             'ML-DSA half flipped' => [$purpose, $m1, $flip($s1, 500), 'VerifyFailed'],
             'Ed25519 half flipped' => [$purpose, $m1, $flip($s1, 3340), 'VerifyFailed'],
@@ -132,7 +132,7 @@ final class InteropTest extends TestCase
             if ($error === null) {
                 Pqc::verify($pk, $p, $m, $s);
             } else {
-                VectorsTest::assertErrorName($error, static fn () => Pqc::verify($pk, $p, $m, $s));
+                VectorsTest::assertErrorName($error, static fn() => Pqc::verify($pk, $p, $m, $s));
             }
             $requests[] = ['verify', $pk, $p, $m, $s];
         }

@@ -52,7 +52,7 @@ final class BackendTest extends TestCase
         if (!NativeKem::available()) {
             self::markTestSkipped(
                 'native sodium_crypto_kem_enc not available: PHP ' . \PHP_VERSION . ', libsodium '
-                . \SODIUM_LIBRARY_VERSION . ' (needs PHP >= 8.6 built against libsodium >= 1.0.22)'
+                . \SODIUM_LIBRARY_VERSION . ' (needs PHP >= 8.6 built against libsodium >= 1.0.22)',
             );
         }
         $vectors = Repo::vectors();
@@ -61,7 +61,7 @@ final class BackendTest extends TestCase
         self::assertSame([['ok', 'native seal']], Interop::run([['open', Repo::unhex($key['seed']), 'pqc/native/v1', 'aad', $sealed]]));
         foreach ($vectors['cases'] as $case) {
             if ($case['id'] === 'seal/pk-modulus') {
-                VectorsTest::assertErrorName('InvalidKey', static fn () => Sealer::seal(new NativeKem(), Repo::unhex($case['inputs']['public_key']), 'pqc/native/v1', '', 'x'));
+                VectorsTest::assertErrorName('InvalidKey', static fn() => Sealer::seal(new NativeKem(), Repo::unhex($case['inputs']['public_key']), 'pqc/native/v1', '', 'x'));
             }
         }
     }

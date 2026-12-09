@@ -28,7 +28,7 @@ final class Interop
         if ($binary === null) {
             TestCase::markTestSkipped(
                 'Rust interop helper not built: run `cargo build -p pqc --example interop` '
-                . 'in the repository root, or set PQC_INTEROP_BIN.'
+                . 'in the repository root, or set PQC_INTEROP_BIN.',
             );
         }
 

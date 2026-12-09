@@ -82,7 +82,7 @@ final class VectorsTest extends TestCase
     public function testVerify(array $case): void
     {
         $in = \array_map(Repo::unhex(...), $case['inputs']);
-        $call = static fn () => Pqc::verify($in['public_key'], $in['purpose'], $in['message'], $in['signature']);
+        $call = static fn() => Pqc::verify($in['public_key'], $in['purpose'], $in['message'], $in['signature']);
         if (isset($case['expected']['error'])) {
             self::assertErrorName($case['expected']['error'], $call);
         } else {
@@ -98,7 +98,7 @@ final class VectorsTest extends TestCase
     {
         $publicKey = Repo::unhex($case['inputs']['public_key']);
         if (isset($case['expected']['error'])) {
-            self::assertErrorName($case['expected']['error'], static fn () => Pqc::keyId($publicKey));
+            self::assertErrorName($case['expected']['error'], static fn() => Pqc::keyId($publicKey));
         } else {
             self::assertSame($case['expected']['output'], \bin2hex(Pqc::keyId($publicKey)));
         }
@@ -118,12 +118,12 @@ final class VectorsTest extends TestCase
         if (isset($case['expected']['error'])) {
             self::assertErrorName(
                 $case['expected']['error'],
-                static fn () => Pqc::seal($in['public_key'], $in['purpose'], $in['aad'], $in['plaintext']),
+                static fn() => Pqc::seal($in['public_key'], $in['purpose'], $in['aad'], $in['plaintext']),
             );
             // The deterministic path checks in the same order.
             self::assertErrorName(
                 $case['expected']['error'],
-                static fn () => Sealer::seal(new FixedSeedKem($in['encap_seed']), $in['public_key'], $in['purpose'], $in['aad'], $in['plaintext']),
+                static fn() => Sealer::seal(new FixedSeedKem($in['encap_seed']), $in['public_key'], $in['purpose'], $in['aad'], $in['plaintext']),
             );
 
             return;
@@ -175,7 +175,7 @@ final class VectorsTest extends TestCase
         // The public key belongs to one of sig_keys, and the same signature fails for
         // another message.
         self::assertContains($signature['public_key'], \array_column(Repo::vectors()['sig_keys'], 'public_key'));
-        self::assertErrorName('VerifyFailed', static fn () => Pqc::verify($in['public_key'], $in['purpose'], $in['message'] . 'x', $in['signature']));
+        self::assertErrorName('VerifyFailed', static fn() => Pqc::verify($in['public_key'], $in['purpose'], $in['message'] . 'x', $in['signature']));
     }
 
     public function testKeyIdsOfVectorKeys(): void
