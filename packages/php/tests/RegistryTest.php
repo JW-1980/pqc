@@ -68,6 +68,20 @@ final class RegistryTest extends TestCase
         self::assertSame(Pqc::KEY_ID_LENGTH, Repo::json('registry/suites.json')['key_id']['length']);
     }
 
+    /**
+     * The root composer.json (for `composer require jw-1980/pqc` from the Git repository)
+     * installs exactly this package: same name and requirements, autoload of these sources.
+     */
+    public function testRootManifestMatchesThePackage(): void
+    {
+        $root = Repo::json('composer.json');
+        $package = \json_decode((string) \file_get_contents(\dirname(__DIR__) . '/composer.json'), true, 512, \JSON_THROW_ON_ERROR);
+        self::assertSame($package['name'], $root['name']);
+        self::assertSame($package['require'], $root['require']);
+        self::assertSame(['Jw1980\\Pqc\\' => 'packages/php/src/'], $root['autoload']['psr-4']);
+        self::assertArrayNotHasKey('version', $root, 'the version comes from the Git tag');
+    }
+
     public function testReservedSuitesAreRefused(): void
     {
         $vectors = Repo::vectors();

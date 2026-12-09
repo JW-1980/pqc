@@ -1,0 +1,24 @@
+{
+    "name": "jw-1980/pqc",
+    "description": "Public operations of the pqc library for PHP: seal to an X-Wing public key (HPKE suite 0x0001), establish a shared secret (suite 0x0003), check public keys, and verify RFC 10073 composite ML-DSA-65 + Ed25519 signatures (suite 0x0101). No private-key operations. Root manifest for installation from the Git repository; development happens in packages/php.",
+    "type": "library",
+    "license": "MIT",
+    "homepage": "https://github.com/JW-1980/pqc",
+    "keywords": ["post-quantum", "hpke", "x-wing", "ml-kem", "ml-dsa", "ed25519", "composite-signatures"],
+    "require": {
+        "php": "^8.3",
+        "php-64bit": "*",
+        "ext-hash": "*",
+        "ext-sodium": "*",
+        "paragonie/pqcrypto_compat": "0.4.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Jw1980\\Pqc\\": "packages/php/src/"
+        }
+    },
+    "config": {
+        "sort-packages": true,
+        "allow-plugins": false
+    }
+}
