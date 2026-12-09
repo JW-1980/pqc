@@ -85,7 +85,7 @@ run cargo build -p pqc --example interop
 section "Rust: minimum supported Rust version (rust-version in Cargo.toml)"
 msrv=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
 if rustup toolchain list 2>/dev/null | grep -q "^$msrv-"; then
-    run env CARGO_TARGET_DIR="$ROOT/target/msrv" cargo "+$msrv" check -p pqc
+    run env CARGO_TARGET_DIR="$ROOT/target/msrv" cargo "+$msrv" check -p pqc -p pqc-cli
 else
     skip "MSRV check with Rust $msrv" "toolchain $msrv not installed (rustup toolchain install $msrv --profile minimal)"
 fi
