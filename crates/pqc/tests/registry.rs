@@ -43,17 +43,22 @@ fn suite_list_matches_design() {
             )
         })
         .collect();
+    assert_eq!(reg["schema"], "pqc-suites-v2");
     let expected = [
-        ("0x0001", "built"),
-        ("0x0002", "reserved"),
-        ("0x0003", "built"),
-        ("0x0101", "built"),
+        ("0x0001", "retired"),
+        ("0x0002", "built"),
+        ("0x0003", "retired"),
+        ("0x0004", "built"),
+        ("0x0101", "retired"),
         ("0x0102", "reserved"),
-        ("0x0103", "reserved"),
+        ("0x0103", "built"),
     ];
     assert_eq!(list, expected.map(|(a, b)| (a.to_string(), b.to_string())));
-    assert_eq!(id(SEAL_SUITE_ID), "0x0001");
-    assert_eq!(id(SIG_SUITE_ID), "0x0101");
+    assert_eq!(id(SEAL_SUITE_ID), "0x0002");
+    assert_eq!(id(EXPORT_SUITE_ID), "0x0004");
+    assert_eq!(id(SIG_SUITE_ID), "0x0103");
+    let retired: Vec<String> = RETIRED_SUITE_IDS.iter().map(|&v| id(v)).collect();
+    assert_eq!(retired, ["0x0001", "0x0003", "0x0101"]);
 }
 
 #[test]
@@ -66,7 +71,7 @@ fn seal_suite_constants() {
     assert_eq!(size(&s, "private_key"), SEAL_PRIVATE_KEY_LEN);
     assert_eq!(size(&s, "public_key"), SEAL_PUBLIC_KEY_LEN);
     assert_eq!(
-        size(&s, "public_key_mlkem768") + size(&s, "public_key_x25519"),
+        size(&s, "public_key_mlkem1024") + size(&s, "public_key_p384"),
         SEAL_PUBLIC_KEY_LEN
     );
     assert_eq!(size(&s, "enc"), SEAL_ENC_LEN);
@@ -100,48 +105,46 @@ fn export_suite_constants() {
 }
 
 #[test]
-fn reserved_level5_suites_are_documented() {
-    let reg = registry();
-    let s2 = suite(&reg, "0x0002");
-    assert_eq!(s2["components"]["hpke_kem"]["id"], "0x0051");
-    let s3 = suite(&reg, "0x0103");
-    assert_eq!(s3["components"]["oid"], "1.3.6.1.5.5.7.6.49");
-    assert_eq!(
-        s3["components"]["algorithm"],
-        "id-MLDSA87-ECDSA-P384-SHA512"
-    );
-}
-
-#[test]
 fn signature_suite_constants() {
     let s = suite(&registry(), &id(SIG_SUITE_ID));
     let c = &s["components"];
     assert_eq!(c["prefix"].as_str().unwrap().as_bytes(), COMPOSITE_PREFIX);
     assert_eq!(c["label"].as_str().unwrap().as_bytes(), COMPOSITE_LABEL);
-    assert_eq!(c["oid"], "1.3.6.1.5.5.7.6.48");
+    assert_eq!(c["oid"], "1.3.6.1.5.5.7.6.49");
+    assert_eq!(c["algorithm"], "id-MLDSA87-ECDSA-P384-SHA512");
     assert_eq!(c["prehash"], "SHA-512");
     assert_eq!(size(&s, "private_key"), SIG_PRIVATE_KEY_LEN);
-    assert_eq!(size(&s, "public_key"), SIG_PUBLIC_KEY_LEN);
     assert_eq!(
-        size(&s, "public_key_mldsa65") + size(&s, "public_key_ed25519"),
+        size(&s, "private_key_mldsa87_seed") + size(&s, "private_key_ecdsa_der"),
+        SIG_PRIVATE_KEY_LEN
+    );
+    assert_eq!(size(&s, "private_key_ecdsa_der"), ECDSA_PRIVATE_KEY_DER_LEN);
+    assert_eq!(size(&s, "public_key"), SIG_PUBLIC_KEY_LEN);
+    assert_eq!(size(&s, "public_key_mldsa87"), MLDSA87_PUBLIC_KEY_LEN);
+    assert_eq!(size(&s, "public_key_p384"), P384_POINT_LEN);
+    assert_eq!(
+        size(&s, "public_key_mldsa87") + size(&s, "public_key_p384"),
         SIG_PUBLIC_KEY_LEN
     );
-    assert_eq!(size(&s, "signature"), SIG_SIGNATURE_LEN);
-    assert_eq!(size(&s, "signature_mldsa65"), MLDSA65_SIGNATURE_LEN);
-    assert_eq!(size(&s, "signature_ed25519"), ED25519_SIGNATURE_LEN);
+    assert_eq!(size(&s, "signature_min"), SIG_SIGNATURE_MIN_LEN);
+    assert_eq!(size(&s, "signature_max"), SIG_SIGNATURE_MAX_LEN);
+    assert_eq!(size(&s, "signature_mldsa87"), MLDSA87_SIGNATURE_LEN);
+    assert_eq!(size(&s, "signature_ecdsa_min"), ECDSA_SIGNATURE_MIN_LEN);
+    assert_eq!(size(&s, "signature_ecdsa_max"), ECDSA_SIGNATURE_MAX_LEN);
     assert_eq!(
-        SIG_SIGNATURE_LEN,
-        SUITE_ID_LEN + MLDSA65_SIGNATURE_LEN + ED25519_SIGNATURE_LEN
+        SIG_SIGNATURE_MAX_LEN,
+        SUITE_ID_LEN + MLDSA87_SIGNATURE_LEN + ECDSA_SIGNATURE_MAX_LEN
     );
 
-    let pk = pqc::sig_public_key(&[1; 64]).unwrap();
+    let (sk, pk) = pqc::sig_generate().unwrap();
     assert_eq!(pk.len(), SIG_PUBLIC_KEY_LEN);
-    let sig = pqc::sign(&[1; 64], b"pqc/registry/v1", b"abc").unwrap();
-    assert_eq!(sig.len(), SIG_SIGNATURE_LEN);
+    assert_eq!(sk.as_bytes().len(), SIG_PRIVATE_KEY_LEN);
+    let sig = pqc::sign(sk.as_bytes(), b"pqc/registry/v1", b"abc").unwrap();
+    assert!((SIG_SIGNATURE_MIN_LEN..=SIG_SIGNATURE_MAX_LEN).contains(&sig.len()));
 }
 
 #[test]
-fn reserved_suites_are_refused() {
+fn reserved_and_retired_suites_are_refused() {
     let reg = registry();
     let sealed = pqc::seal(
         &pqc::kem_public_key(&[1; 32]).unwrap(),
@@ -150,14 +153,22 @@ fn reserved_suites_are_refused() {
         b"",
     )
     .unwrap();
-    let sig = pqc::sign(&[1; 64], b"pqc/r/v1", b"").unwrap();
-    let pk = pqc::sig_public_key(&[1; 64]).unwrap();
+    let (sk, pk) = pqc::sig_generate().unwrap();
+    let sig = pqc::sign(sk.as_bytes(), b"pqc/r/v1", b"").unwrap();
+    let (kem_pk, (frame, _)) = {
+        let pk = pqc::kem_public_key(&[1; 32]).unwrap();
+        let out = pqc::kem_encapsulate_export(&pk, b"pqc/r/v1", 32).unwrap();
+        (pk, out)
+    };
+    assert_eq!(kem_pk.len(), SEAL_PUBLIC_KEY_LEN);
+    let mut refused = 0;
     for s in reg["suites"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|s| s["status"] == "reserved")
+        .filter(|s| s["status"] != "built")
     {
+        refused += 1;
         let v =
             u16::from_str_radix(s["id"].as_str().unwrap().trim_start_matches("0x"), 16).unwrap();
         let mut bad = sealed.clone();
@@ -172,7 +183,14 @@ fn reserved_suites_are_refused() {
             pqc::verify(&pk, b"pqc/r/v1", b"", &bad),
             Err(pqc::Error::UnsupportedSuite)
         );
+        let mut bad = frame.clone();
+        bad[..2].copy_from_slice(&v.to_be_bytes());
+        assert_eq!(
+            pqc::kem_decapsulate_export(&[1; 32], b"pqc/r/v1", &bad, 32),
+            Err(pqc::Error::UnsupportedSuite)
+        );
     }
+    assert_eq!(refused, 4);
 }
 
 #[test]

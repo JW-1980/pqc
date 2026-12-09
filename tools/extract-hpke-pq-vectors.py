@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Extract one ciphersuite section of Appendix A of draft-ietf-hpke-pq (text form) as JSON.
 
-Usage (A.5 = MLKEM768-X25519, HKDF-SHA256, ChaCha20Poly1305, i.e. X-Wing):
-    python3 -I tools/extract-hpke-pq-vectors.py draft-ietf-hpke-pq-05.txt A.5 > hpke-pq-05-a5.json
+Usage (A.6 = MLKEM1024-P384, HKDF-SHA384, AES-256-GCM, the suites 0x0002 and 0x0004):
+    python3 -I tools/extract-hpke-pq-vectors.py draft-ietf-hpke-pq-05.txt A.6 > hpke-pq-05-a6.json
 
 Hex values that wrap over several lines (and over page breaks) are joined. The result has
 the setup fields, a list "encryptions" (sequence number, pt, aad, nonce, ct) and a list

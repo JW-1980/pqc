@@ -5,9 +5,8 @@
 # RUSTFLAGS environment variable replaces these flags entirely.
 [build]
 rustflags = [
-    "--cfg", 'curve25519_dalek_backend="serial"',
-    "--cfg", 'chacha20_backend="soft"',
-    "--cfg", 'poly1305_backend="soft"',
+    "--cfg", 'aes_backend="soft"',
+    "--cfg", 'polyval_backend="soft"',
     "--cfg", 'sha2_backend="soft"',
     "--cfg", 'keccak_backend="soft"',
 ]

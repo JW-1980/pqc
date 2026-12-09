@@ -42,7 +42,7 @@ fn to_array(bytes: &[u8]) -> Uint8Array {
     Uint8Array::from(bytes)
 }
 
-/// Generates a seal key pair. Returns `[privateSeed (32), publicKey (1216)]`.
+/// Generates a seal key pair. Returns `[privateSeed (32), publicKey (1665)]`.
 #[wasm_bindgen(js_name = kemGenerate)]
 pub fn kem_generate() -> Result<Array, JsValue> {
     let (seed, public_key) = pqc::kem_generate().map_err(to_js)?;
@@ -53,7 +53,7 @@ pub fn kem_generate() -> Result<Array, JsValue> {
     ))
 }
 
-/// Derives the 1216-byte seal public key from a 32-byte private seed.
+/// Derives the 1665-byte seal public key from a 32-byte private seed.
 #[wasm_bindgen(js_name = kemPublicKey)]
 pub fn kem_public_key(seed: Vec<u8>) -> Result<Vec<u8>, JsValue> {
     let seed = Zeroizing::new(seed);
@@ -86,7 +86,7 @@ pub fn open(
     Ok(to_array(&plaintext))
 }
 
-/// Generates a signing key pair. Returns `[privateKey (64), publicKey (1984)]`.
+/// Generates a signing key pair. Returns `[privateKey (96), publicKey (2689)]`.
 #[wasm_bindgen(js_name = sigGenerate)]
 pub fn sig_generate() -> Result<Array, JsValue> {
     let (private, public_key) = pqc::sig_generate().map_err(to_js)?;
@@ -97,14 +97,14 @@ pub fn sig_generate() -> Result<Array, JsValue> {
     ))
 }
 
-/// Derives the 1984-byte signature public key from a 64-byte private key.
+/// Derives the 2689-byte signature public key from a 96-byte private key.
 #[wasm_bindgen(js_name = sigPublicKey)]
 pub fn sig_public_key(private_key: Vec<u8>) -> Result<Vec<u8>, JsValue> {
     let private_key = Zeroizing::new(private_key);
     pqc::sig_public_key(&private_key).map_err(to_js)
 }
 
-/// Signs `message` for `purpose` with a 64-byte private key (FD §4.2, hedged).
+/// Signs `message` for `purpose` with a 96-byte private key (FD §4.2, hedged).
 #[wasm_bindgen]
 pub fn sign(private_key: Vec<u8>, purpose: &[u8], message: &[u8]) -> Result<Vec<u8>, JsValue> {
     let private_key = Zeroizing::new(private_key);
@@ -123,27 +123,27 @@ pub fn verify(
     pqc::verify(public_key, purpose, message, signature).map_err(to_js)
 }
 
-/// SHA-256 of a 1216- or 1984-byte public key (FD §4.3).
+/// SHA-256 of a 1665- or 2689-byte public key (FD §4.3).
 #[wasm_bindgen(js_name = keyId)]
 pub fn key_id(public_key: &[u8]) -> Result<Vec<u8>, JsValue> {
     pqc::key_id(public_key).map(|id| id.to_vec()).map_err(to_js)
 }
 
-/// Checks a 1216-byte seal public key without using it (the checks of `seal`). Returns
+/// Checks a 1665-byte seal public key without using it (the checks of `seal`). Returns
 /// nothing if it is valid; throws `InvalidKey` otherwise.
 #[wasm_bindgen(js_name = checkKemPublicKey)]
 pub fn check_kem_public_key(public_key: &[u8]) -> Result<(), JsValue> {
     pqc::check_kem_public_key(public_key).map_err(to_js)
 }
 
-/// Checks a 1984-byte signature public key without using it. Throws `InvalidKey` if not.
+/// Checks a 2689-byte signature public key without using it. Throws `InvalidKey` if not.
 #[wasm_bindgen(js_name = checkSigPublicKey)]
 pub fn check_sig_public_key(public_key: &[u8]) -> Result<(), JsValue> {
     pqc::check_sig_public_key(public_key).map_err(to_js)
 }
 
 /// Establishes a shared secret of `length` (16 to 64) bytes with the holder of
-/// `public_key` (suite `0x0003`). Returns `[encapsulation (1122), secret (length)]`.
+/// `public_key` (suite `0x0004`). Returns `[encapsulation (1667), secret (length)]`.
 #[wasm_bindgen(js_name = kemEncapsulateExport)]
 pub fn kem_encapsulate_export(
     public_key: &[u8],

@@ -1,4 +1,4 @@
-//! The committed own vectors `vectors/pqc-v1.json`: regenerating them reproduces the file,
+//! The committed own vectors `vectors/pqc-v2.json`: regenerating them reproduces the file,
 //! and every case gives its expected result through the public API.
 
 #[path = "support/common.rs"]
@@ -12,7 +12,7 @@ use common::unhex;
 use serde_json::Value;
 
 fn committed() -> (String, Value) {
-    let text = std::fs::read_to_string(vectors_gen::path()).expect("vectors/pqc-v1.json");
+    let text = std::fs::read_to_string(vectors_gen::path()).expect("vectors/pqc-v2.json");
     let value = serde_json::from_str(&text).expect("json");
     (text, value)
 }
@@ -23,7 +23,7 @@ fn regeneration_reproduces_committed_file() {
     let regenerated = vectors_gen::render(&vectors_gen::build(Some(&value)));
     assert!(
         regenerated == text,
-        "vectors/pqc-v1.json is stale: run `cargo run -p pqc --example gen-vectors`"
+        "vectors/pqc-v2.json is stale: run `cargo run -p pqc --example gen-vectors`"
     );
 }
 
@@ -39,7 +39,7 @@ fn run(op: &str, i: &Value) -> Result<Value, pqc::Error> {
             let (pk, p, aad, m) = (b("public_key"), b("purpose"), b("aad"), b("plaintext"));
             match i.get("encap_seed") {
                 Some(s) => {
-                    let seed: [u8; 64] = unhex(s).try_into().expect("64-byte encap_seed");
+                    let seed: [u8; 80] = unhex(s).try_into().expect("80-byte encap_seed");
                     hex(&pqc::hazmat::seal_with_encap_seed(
                         &pk, &p, &aad, &m, &seed,
                     )?)
@@ -63,9 +63,9 @@ fn run(op: &str, i: &Value) -> Result<Value, pqc::Error> {
         }
         "kem_encapsulate_export" => {
             let len = i["length"].as_u64().expect("length") as usize;
-            let seed: [u8; 64] = unhex(&i["encap_seed"])
+            let seed: [u8; 80] = unhex(&i["encap_seed"])
                 .try_into()
-                .expect("64-byte encap_seed");
+                .expect("80-byte encap_seed");
             let (frame, secret) = pqc::hazmat::kem_encapsulate_export_with_encap_seed(
                 &b("public_key"),
                 &b("purpose"),
@@ -122,7 +122,7 @@ fn every_case_gives_its_expected_result() {
             ok += 1;
         }
     }
-    println!("pqc-v1.json: {ok} success cases, {err} error cases");
+    println!("pqc-v2.json: {ok} success cases, {err} error cases");
     assert_eq!(ok + err, cases.len());
     assert!(err > 0 && ok > 0);
 }

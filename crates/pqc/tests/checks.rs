@@ -1,17 +1,47 @@
-//! Public-key validation without use (FD §3, gap G4) and the SHA-512 pre-hash of signing
-//! (FD §4.2, gap G8).
+//! Public-key validation without use (FD §3, gap G4), P-384 point validation in every
+//! operation that takes a point, and the SHA-512 pre-hash of signing (FD §4.2, gap G8).
 
-use curve25519_dalek::constants::{ED25519_BASEPOINT_POINT, EIGHT_TORSION};
-use curve25519_dalek::scalar::Scalar;
+#[path = "support/common.rs"]
+mod common;
+
+use common::read_json;
 use pqc::Error;
 use sha2::{Digest, Sha512};
 
-fn sig_pk() -> Vec<u8> {
-    pqc::sig_public_key(&[3u8; 64]).unwrap()
+const PRIVATE_PREFIX: [u8; 7] = [0x30, 0x3e, 0x02, 0x01, 0x01, 0x04, 0x30];
+const PRIVATE_SUFFIX: [u8; 9] = [0xa0, 0x07, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22];
+
+fn sig_private() -> Vec<u8> {
+    [&[3u8; 32][..], &PRIVATE_PREFIX, &[3u8; 48], &PRIVATE_SUFFIX].concat()
 }
 
-fn with_ed(pk: &[u8], ed: &[u8; 32]) -> Vec<u8> {
-    [&pk[..1952], &ed[..]].concat()
+fn sig_pk() -> Vec<u8> {
+    pqc::sig_public_key(&sig_private()).unwrap()
+}
+
+fn with_kem_point(pk: &[u8], point: &[u8]) -> Vec<u8> {
+    [&pk[..1568], point].concat()
+}
+
+fn with_sig_point(pk: &[u8], point: &[u8]) -> Vec<u8> {
+    [&pk[..2592], point].concat()
+}
+
+/// The raw points of Wycheproof `ecdh_secp384r1_ecpoint_test.json` with their result.
+fn wycheproof_points() -> Vec<(u64, String, Vec<u8>, String)> {
+    let file = read_json("vectors/third-party/wycheproof/ecdh_secp384r1_ecpoint_test.json");
+    let mut out = Vec::new();
+    for g in file["testGroups"].as_array().unwrap() {
+        for t in g["tests"].as_array().unwrap() {
+            out.push((
+                t["tcId"].as_u64().unwrap(),
+                t["flags"].to_string(),
+                hex::decode(t["public"].as_str().unwrap()).unwrap(),
+                t["result"].as_str().unwrap().to_string(),
+            ));
+        }
+    }
+    out
 }
 
 #[test]
@@ -29,7 +59,7 @@ fn lengths_and_kinds() {
     let kem = pqc::kem_public_key(&[3u8; 32]).unwrap();
     let sig = sig_pk();
     for bad in [
-        &kem[..1215],
+        &kem[..1664],
         &[kem.as_slice(), &[0]].concat()[..],
         &[],
         &sig[..],
@@ -37,7 +67,7 @@ fn lengths_and_kinds() {
         assert_eq!(pqc::check_kem_public_key(bad), Err(Error::InvalidKey));
     }
     for bad in [
-        &sig[..1983],
+        &sig[..2688],
         &[sig.as_slice(), &[0]].concat()[..],
         &[],
         &kem[..],
@@ -46,12 +76,12 @@ fn lengths_and_kinds() {
     }
 }
 
-/// G12: a key in the swapped layout (X25519 || ML-KEM, same 1216 bytes) is refused.
+/// G12: a key in the swapped layout (P-384 || ML-KEM, same 1665 bytes) is refused.
 #[test]
 fn swapped_kem_layout_is_refused() {
     for seed in 0u8..16 {
         let pk = pqc::kem_public_key(&[seed; 32]).unwrap();
-        let swapped = [&pk[1184..], &pk[..1184]].concat();
+        let swapped = [&pk[1568..], &pk[..1568]].concat();
         assert_eq!(pqc::check_kem_public_key(&swapped), Err(Error::InvalidKey));
         assert_eq!(
             pqc::seal(&swapped, b"p/q/v1", b"", b""),
@@ -60,56 +90,113 @@ fn swapped_kem_layout_is_refused() {
     }
 }
 
+/// Every Wycheproof point: a 97-byte uncompressed curve point is accepted in a seal key and a
+/// signature key; everything else (invalid-curve points, compressed points, the empty
+/// encoding) is refused by both checks, by `seal`, by `verify` and as `ct_T` by `open`.
 #[test]
-fn ed25519_part_rules() {
-    let pk = sig_pk();
-    let a = ED25519_BASEPOINT_POINT * Scalar::from(7u8);
-    let cases: [(&str, [u8; 32], bool); 5] = [
-        ("prime-order point", a.compress().to_bytes(), true),
-        (
-            "identity",
-            curve25519_dalek::EdwardsPoint::default()
-                .compress()
-                .to_bytes(),
-            false,
-        ),
-        (
-            "order-8 point",
-            EIGHT_TORSION[1].compress().to_bytes(),
-            false,
-        ),
-        (
-            "mixed order aB + T8",
-            (a + EIGHT_TORSION[1]).compress().to_bytes(),
-            false,
-        ),
-        (
-            "y = p + 3 (non-canonical)",
-            {
-                let mut y = [0xffu8; 32];
-                y[0] = 0xf0;
-                y[31] = 0x7f;
-                y
-            },
-            false,
-        ),
+fn wycheproof_points_in_every_operation() {
+    let kem_seed = [5u8; 32];
+    let kem = pqc::kem_public_key(&kem_seed).unwrap();
+    let sig = sig_pk();
+    let signature = pqc::sign(&sig_private(), b"pqc/points/v1", b"m").unwrap();
+    let sealed = pqc::seal(&kem, b"pqc/points/v1", b"", b"m").unwrap();
+    let (mut accepted, mut refused) = (0, 0);
+    for (id, flags, point, result) in wycheproof_points() {
+        let usable = point.len() == 97 && point[0] == 0x04 && result == "valid";
+        // The file's valid points are all uncompressed; its only "acceptable" case is a
+        // compressed point, which this library refuses (RFC 10073 §5.2 and HPKE-PQ use the
+        // uncompressed form only).
+        if result != "valid" && point.len() == 97 {
+            assert_eq!(result, "invalid", "tc {id}");
+        }
+        let kem_key = with_kem_point(&kem, &point);
+        let sig_key = with_sig_point(&sig, &point);
+        if point.len() == 97 {
+            let check = if usable {
+                Ok(())
+            } else {
+                Err(Error::InvalidKey)
+            };
+            assert_eq!(
+                pqc::check_kem_public_key(&kem_key),
+                check,
+                "tc {id} {flags}"
+            );
+            assert_eq!(
+                pqc::check_sig_public_key(&sig_key),
+                check,
+                "tc {id} {flags}"
+            );
+            assert_eq!(
+                pqc::seal(&kem_key, b"pqc/points/v1", b"", b"").map(|_| ()),
+                check,
+                "tc {id}"
+            );
+            if !usable {
+                assert_eq!(
+                    pqc::verify(&sig_key, b"pqc/points/v1", b"m", &signature),
+                    Err(Error::VerifyFailed),
+                    "tc {id}"
+                );
+                let bad = [&sealed[..2 + 1568], &point[..], &sealed[2 + 1665..]].concat();
+                assert_eq!(
+                    pqc::open(&kem_seed, b"pqc/points/v1", b"", &bad).map(|_| ()),
+                    Err(Error::OpenFailed),
+                    "tc {id}"
+                );
+            }
+        } else {
+            // A point of another length makes the whole key the wrong length.
+            assert_eq!(pqc::check_kem_public_key(&kem_key), Err(Error::InvalidKey));
+            assert_eq!(pqc::check_sig_public_key(&sig_key), Err(Error::InvalidKey));
+        }
+        if usable {
+            accepted += 1;
+        } else {
+            refused += 1;
+        }
+    }
+    assert_eq!((accepted, refused), (771, 19));
+}
+
+/// The P-384 rules of the checks, case by case.
+#[test]
+fn p384_part_rules() {
+    let kem = pqc::kem_public_key(&[3u8; 32]).unwrap();
+    let point = kem[1568..].to_vec();
+    let p = hex::decode(
+        "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff",
+    )
+    .unwrap();
+    let mut off = point.clone();
+    off[96] ^= 1;
+    let mut hybrid = point.clone();
+    hybrid[0] = 0x06 | (point[96] & 1);
+    let mut compressed_tag = point.clone();
+    compressed_tag[0] = 0x02 | (point[96] & 1);
+    let cases: Vec<(&str, Vec<u8>, bool)> = vec![
+        ("valid", point.clone(), true),
+        ("off-curve", off, false),
+        ("x = p", [&[4u8][..], &p, &point[49..]].concat(), false),
+        ("y = p", [&[4u8][..], &point[1..49], &p].concat(), false),
+        ("(0, 0)", [&[4u8][..], &[0u8; 96]].concat(), false),
+        ("all zero", vec![0u8; 97], false),
+        ("hybrid tag", hybrid, false),
+        ("compressed tag with 96 bytes", compressed_tag, false),
     ];
-    for (name, ed, ok) in cases {
+    for (name, pt, ok) in cases {
         let expected = if ok { Ok(()) } else { Err(Error::InvalidKey) };
         assert_eq!(
-            pqc::check_sig_public_key(&with_ed(&pk, &ed)),
+            pqc::check_kem_public_key(&with_kem_point(&kem, &pt)),
             expected,
-            "{name}"
+            "kem: {name}"
+        );
+        assert_eq!(
+            pqc::check_sig_public_key(&with_sig_point(&sig_pk(), &pt)),
+            expected,
+            "sig: {name}"
         );
     }
-    // Not a point at all.
-    let mut not_point = [0u8; 32];
-    not_point[0] = 2;
-    assert!(ed25519_dalek::VerifyingKey::from_bytes(&not_point).is_err());
-    assert_eq!(
-        pqc::check_sig_public_key(&with_ed(&pk, &not_point)),
-        Err(Error::InvalidKey)
-    );
 }
 
 /// G8: the message enters the composite signature only as SHA-512(M) (RFC 10073 §3.2), so
@@ -121,7 +208,7 @@ fn message_is_prehashed_with_sha512() {
     for len in [0usize, 1, 1000, 1 << 20] {
         let message = vec![0x5au8; len];
         let m_prime = pqc::hazmat::message_representative(purpose, &message).unwrap();
-        assert_eq!(m_prime.len(), 32 + 30 + 1 + purpose.len() + 64, "{len}");
+        assert_eq!(m_prime.len(), 32 + 33 + 1 + purpose.len() + 64, "{len}");
         assert_eq!(
             &m_prime[m_prime.len() - 64..],
             Sha512::digest(&message).as_slice()

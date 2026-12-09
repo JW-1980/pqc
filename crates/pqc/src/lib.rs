@@ -2,21 +2,28 @@
 //!
 //! This crate is the Rust core described in `docs/functional-design.md`:
 //!
-//! * **Seal / open** (suite `0x0001`): HPKE (RFC 9180) base mode, single shot, with the
-//!   X-Wing KEM (`0x647a`, ML-KEM-768 + X25519), HKDF-SHA256 and ChaCha20-Poly1305.
-//! * **Sign / verify** (suite `0x0101`): composite ML-DSA-65 + Ed25519 with SHA-512
-//!   pre-hash (RFC 10073, `MLDSA65-Ed25519-SHA512`): the bytes after the two-byte suite id
-//!   are exactly the RFC 10073 signature. ML-DSA signing is hedged; Ed25519 verification is
-//!   strict (`docs/security.md`).
-//! * **Shared-secret export** (suite `0x0003`): the HPKE exporter with the export-only AEAD
-//!   id `0xffff`, same X-Wing keys ([`kem_encapsulate_export`], [`kem_decapsulate_export`]).
-//! * **Public-key checks**: [`check_kem_public_key`], [`check_sig_public_key`]. A seal public
-//!   key is `ML-KEM-768 ek (1184) || X25519 (32)`, the X-Wing order.
+//! All built suites are security level 5 (FD decision D12): ML-KEM-1024 and ML-DSA-87, each
+//! combined with NIST P-384.
 //!
-//! Private keys are seeds: 32 bytes for the KEM, 64 bytes (ML-DSA seed || Ed25519 seed)
-//! for signatures. Every sealed message and signature starts with a two-byte big-endian
-//! suite id. Every operation takes a `purpose` label (1 to 255 bytes of printable ASCII,
-//! `0x20..=0x7e`), which is bound into the cryptography.
+//! * **Seal / open** (suite `0x0002`): HPKE (RFC 9180) base mode, single shot, with the
+//!   MLKEM1024-P384 KEM (`0x0051`, draft-ietf-hpke-pq), HKDF-SHA384 and AES-256-GCM.
+//! * **Sign / verify** (suite `0x0103`): composite ML-DSA-87 + ECDSA P-384 with SHA-512
+//!   pre-hash (RFC 10073, `MLDSA87-ECDSA-P384-SHA512`): the bytes after the two-byte suite id
+//!   are exactly the RFC 10073 signature. ML-DSA signing and ECDSA nonces are hedged; the
+//!   ECDSA DER is parsed strictly (`docs/security.md`).
+//! * **Shared-secret export** (suite `0x0004`): the HPKE exporter with the export-only AEAD
+//!   id `0xffff`, same MLKEM1024-P384 keys ([`kem_encapsulate_export`],
+//!   [`kem_decapsulate_export`]).
+//! * **Public-key checks**: [`check_kem_public_key`], [`check_sig_public_key`]. A seal public
+//!   key is `ML-KEM-1024 ek (1568) || P-384 uncompressed point (97)`.
+//!
+//! The level-3 suites `0x0001`, `0x0003` and `0x0101` are retired: their ids stay reserved and
+//! every operation on them returns [`Error::UnsupportedSuite`].
+//!
+//! Private keys: a 32-byte seed for the KEM; 96 bytes for signatures (ML-DSA-87 seed ||
+//! RFC 5915 `ECPrivateKey` DER, RFC 10073 §5.2). Every sealed message and signature starts
+//! with a two-byte big-endian suite id. Every operation takes a `purpose` label (1 to 255
+//! bytes of printable ASCII, `0x20..=0x7e`), which is bound into the cryptography.
 //!
 //! ```
 //! let (seed, public_key) = pqc::kem_generate()?;
@@ -36,10 +43,9 @@
 //! `getrandom`'s `wasm_js` feature itself, so randomness comes from
 //! `crypto.getRandomValues` (a browser, or Node.js with `globalThis.crypto`). A downstream
 //! `wasm-bindgen` crate needs nothing else to compile, and may copy the optional `--cfg` flags of
-//! this workspace's `.cargo/config.toml` (`curve25519_dalek_backend="serial"`,
-//! `chacha20_backend="soft"`, `poly1305_backend="soft"`, `sha2_backend="soft"`,
-//! `keccak_backend="soft"`) into its own `.cargo/config.toml` or `RUSTFLAGS`, because Cargo
-//! does not pass rustflags on to dependents. On wasm32 the dependencies already fall back to
+//! this workspace's `.cargo/config.toml` (`aes_backend="soft"`, `polyval_backend="soft"`,
+//! `sha2_backend="soft"`, `keccak_backend="soft"`) into its own `.cargo/config.toml` or
+//! `RUSTFLAGS`, because Cargo does not pass rustflags on to dependents. On wasm32 the dependencies already fall back to
 //! portable code; the flags make that explicit. WebAssembly gives no constant-time
 //! guarantee (see `docs/security.md`). The `wasm_js` backend imports from JavaScript, so on a
 //! non-JavaScript WebAssembly host the module fails to instantiate (fail-closed).
@@ -58,6 +64,7 @@ mod error;
 mod export;
 mod kem;
 mod purpose;
+mod rng;
 mod secret;
 mod sig;
 pub mod suites;
@@ -75,7 +82,7 @@ use sha2::{Digest, Sha256};
 
 /// Key id of a public key: the SHA-256 of its raw bytes (FD §4.3).
 ///
-/// Accepts a seal public key (1216 bytes) or a signature public key (1984 bytes); any
+/// Accepts a seal public key (1665 bytes) or a signature public key (2689 bytes); any
 /// other length is [`Error::InvalidKey`]. The key's content is not otherwise checked.
 pub fn key_id(public_key: &[u8]) -> Result<[u8; 32], Error> {
     match public_key.len() {

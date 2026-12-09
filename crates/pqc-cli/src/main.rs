@@ -38,7 +38,8 @@ options:
 Messages, plaintext and aad files are raw bytes. --in and --out default to standard input
 and output ('-' means the same). Private keys are never printed: --secret-out is required,
 and the file is created with mode 0600 and must not exist. A private key of 32 bytes is a
-seal key, of 64 bytes a signing key. key-id prints the key id in hex.
+seal key (MLKEM1024-P384), of 96 bytes a signing key (MLDSA87-ECDSA-P384-SHA512).
+key-id prints the key id in hex.
 
 exit codes: 0 ok, 1 refused (OpenFailed, VerifyFailed, invalid public key), 2 other errors";
 

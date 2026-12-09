@@ -1,4 +1,4 @@
-//! Writes `vectors/pqc-v1.json`: `cargo run -p pqc --example gen-vectors`.
+//! Writes `vectors/pqc-v2.json`: `cargo run -p pqc --example gen-vectors`.
 //!
 //! Deterministic cases are recomputed from fixed seeds. Hedged signatures already in the
 //! file are kept when their inputs are unchanged and they still verify, so re-running

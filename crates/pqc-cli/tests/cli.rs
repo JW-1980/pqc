@@ -134,7 +134,7 @@ fn sign_verify_round_trip_and_refusal() {
     let d = dir();
     let (sk, pk, sig) = (d.join("sig.key"), d.join("sig.pub"), d.join("m.sig"));
     let pk_bytes = ok(&["sig-keygen", "--secret-out", s(&sk)], b"");
-    assert_eq!(pk_bytes.len(), 1984, "public key on stdout");
+    assert_eq!(pk_bytes.len(), 2689, "public key on stdout");
     std::fs::write(&pk, &pk_bytes).unwrap();
     ok(
         &[
@@ -274,19 +274,20 @@ fn public_key_key_id_and_check_agree_with_the_library() {
         ),
         b"valid seal public key\n"
     );
-    // A low-order X25519 part: refused with exit code 1.
+    // A P-384 part that is not a curve point (all zero after the 0x04 tag): refused with
+    // exit code 1.
     let mut bad = expected.clone();
-    bad[1184..].fill(0);
+    bad[1569..].fill(0);
     std::fs::write(&pk, &bad).unwrap();
     let out = pqc(&["check-public-key", "--public", s(&pk)], b"");
     assert_eq!(code(&out), 1);
     assert!(String::from_utf8_lossy(&out.stderr).contains("InvalidKey"));
 }
 
-/// The CLI opens a seal success case of vectors/pqc-v1.json and verifies its signatures.
+/// The CLI opens a seal success case of vectors/pqc-v2.json and verifies its signatures.
 #[test]
 fn contract_vectors() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors/pqc-v1.json");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors/pqc-v2.json");
     let v: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let d = dir();

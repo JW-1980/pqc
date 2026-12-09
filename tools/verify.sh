@@ -36,7 +36,7 @@ run cargo test --workspace
 section "Rust: without the workspace --cfg flags (what a dependent gets by default)"
 # A RUSTFLAGS variable replaces build.rustflags of .cargo/config.toml entirely (an empty
 # value included). Separate target directory, so the main build cache is not invalidated.
-# The vectors test also checks that pqc-v1.json regenerates byte for byte here.
+# The vectors test also checks that pqc-v2.json regenerates byte for byte here.
 # Touch the crate so cargo recompiles it and -vv prints its rustc command line even when the
 # rest of the run is cached; rustflags apply to every crate alike, so that line proves whether
 # the workspace --cfg flags were applied.
@@ -44,14 +44,9 @@ touch "$ROOT/crates/pqc/src/lib.rs"
 noflags_out=$(RUSTFLAGS="" CARGO_TARGET_DIR="$ROOT/target/noflags" \
     cargo test -p pqc --all-features -vv 2>&1) || { echo "$noflags_out" | tail -40; exit 1; }
 echo "$noflags_out" | grep -E '^test result:' || true
-# The names of the workspace --cfg flags, read from .cargo/config.toml (e.g. curve25519_dalek_backend=).
+# The names of the workspace --cfg flags, read from .cargo/config.toml (e.g. aes_backend=).
 ws_flags=$(grep -o '[a-z0-9_]*_backend=' "$ROOT/.cargo/config.toml" | sort -u)
 pqc_lines=$(echo "$noflags_out" | grep -E 'Running `.*rustc .*--crate-name pqc ' || true)
-# Diagnostics only (cargo's build-dir layout differs between versions): the dalek backend
-# chosen by its build script, wherever its output file lives.
-backend=$(find "$ROOT/target/noflags" -path '*curve25519-dalek*' -name output -type f \
-    -exec grep -ho 'curve25519_dalek_backend="[a-z0-9_]*"' {} + 2>/dev/null | sort -u | tr '\n' ' ' || true)
-echo "no-flags run: curve25519-dalek backend chosen by its build script: ${backend:-none found}"
 fail=""
 [ -n "$ws_flags" ] || fail="no --cfg flags found in .cargo/config.toml"
 [ -n "$pqc_lines" ] || fail="${fail:+$fail; }no rustc command line for crate pqc in the no-flags run"
@@ -62,14 +57,14 @@ if [ -n "$fail" ]; then
     echo "verify.sh: cannot confirm that the no-flags run ran without the workspace --cfg flags: $fail" >&2
     echo "workspace flags: $ws_flags" >&2
     echo "pqc rustc lines:" >&2; echo "${pqc_lines:-<none>}" >&2
-    echo "build directories:" >&2
-    find "$ROOT/target/noflags" -path '*curve25519-dalek*' -maxdepth 6 2>/dev/null | head -20 >&2 || true
     exit 1
 fi
 echo "no-flags run: rustc command line for pqc carries none of: $(echo $ws_flags)"
 
 section "Rust: test builds use the shipped feature set of the crypto crates (review F2)"
-CRYPTO='^(ml-kem|ml-dsa|module-lattice|x-wing|hpke|hkdf|chacha20poly1305|aead|chacha20|poly1305|sha2|sha3|keccak|curve25519-dalek|x25519-dalek|ed25519-dalek|getrandom|rand_core|zeroize|hybrid-array|ctutils|cmov|subtle) v'
+# x-wing, curve25519-dalek, x25519-dalek, p256 and p521 are compiled but unused: hpke's "mlkem"
+# feature pulls x-wing and its "nistp" feature all three NIST curves (docs/security.md).
+CRYPTO='^(ml-kem|ml-dsa|module-lattice|hpke|kem|hkdf|hmac|aead|aes|aes-gcm|ghash|polyval|universal-hash|ctr|cipher|sha2|sha3|shake|turboshake|keccak|digest|p384|p256|p521|ecdsa|elliptic-curve|primeorder|primefield|crypto-bigint|rfc6979|sec1|der|signature|x-wing|curve25519-dalek|x25519-dalek|getrandom|rand_core|zeroize|hybrid-array|ctutils|cmov|subtle) v'
 features() {
     cargo tree -p pqc -e "$1" --prefix none --format '{p}|{f}' |
         grep -v ' feature "' | grep -E "$CRYPTO" | sed 's/ (.*)//' | sort -u
