@@ -6,10 +6,14 @@ TypeScript wrapper around the WebAssembly build of the `pqc` Rust core (`crates/
 binding `crates/pqc-wasm`). Two hybrid post-quantum operations, byte-identical with the
 Rust core and the PHP package (`docs/functional-design.md`):
 
-* **seal / open** (suite `0x0001`): HPKE base mode, single shot, X-Wing (ML-KEM-768 +
-  X25519) / HKDF-SHA256 / ChaCha20-Poly1305;
-* **sign / verify** (suite `0x0101`): composite ML-DSA-65 + Ed25519 with SHA-512 pre-hash,
-  RFC 10073 `MLDSA65-Ed25519-SHA512`, hedged ML-DSA signing.
+* **seal / open** (suite `0x0002`): HPKE base mode, single shot, MLKEM1024-P384
+  (ML-KEM-1024 + NIST P-384, HPKE KEM `0x0051`) / HKDF-SHA384 / AES-256-GCM;
+* **sign / verify** (suite `0x0103`): composite ML-DSA-87 + ECDSA P-384 with SHA-512 pre-hash,
+  RFC 10073 `MLDSA87-ECDSA-P384-SHA512`, hedged ML-DSA signing, RFC 6979 ECDSA with fresh
+  additional input.
+
+Security level 5 (FD decision D12). The level-3 suites `0x0001`, `0x0003` and `0x0101` are
+retired (`UnsupportedSuite`); their ids are exported as `RETIRED_SUITE_IDS`.
 
 ESM only, strict TypeScript types, no runtime dependencies.
 
@@ -21,19 +25,19 @@ import { init, kemGenerate, seal, open, sigGenerate, sign, verify, keyId, PqcErr
 await init(); // once, before anything else
 
 // Seal to a recipient, open with the recipient's 32-byte seed.
-const recipient = kemGenerate(); // { privateKey: 32 bytes, publicKey: 1216 bytes }
+const recipient = kemGenerate(); // { privateKey: 32 bytes, publicKey: 1665 bytes }
 const purpose = 'example/backup/v1'; // 1–255 bytes of printable ASCII, string or Uint8Array
 const aad = new TextEncoder().encode('file-42');
 const sealed = seal(recipient.publicKey, purpose, aad, new TextEncoder().encode('hello'));
 const plaintext = open(recipient.privateKey, purpose, aad, sealed);
 
 // Sign and verify.
-const signer = sigGenerate(); // { privateKey: 64 bytes, publicKey: 1984 bytes }
+const signer = sigGenerate(); // { privateKey: 96 bytes, publicKey: 2689 bytes }
 const signature = sign(signer.privateKey, purpose, new TextEncoder().encode('manifest'));
 verify(signer.publicKey, purpose, new TextEncoder().encode('manifest'), signature); // throws if invalid
 
 // Load stored keys: derive the public key from the stored seed.
-// kemPublicKey(seed32) / sigPublicKey(private64); keyId(publicKey) = SHA-256 of the key.
+// kemPublicKey(seed32) / sigPublicKey(private96); keyId(publicKey) = SHA-256 of the key.
 
 try {
   open(recipient.privateKey, 'example/other/v1', aad, sealed);
@@ -47,15 +51,15 @@ try {
 | Function | Returns |
 |---|---|
 | `init(source?)` | `Promise<void>`; one shared promise, retried after a failure |
-| `kemGenerate()` | `{ privateKey (32), publicKey (1216) }` |
-| `kemPublicKey(seed)` | public key (1216) |
-| `seal(publicKey, purpose, aad, plaintext)` | `00 01 ‖ enc (1120) ‖ ciphertext (plaintext + 16)` |
+| `kemGenerate()` | `{ privateKey (32), publicKey (1665) }` |
+| `kemPublicKey(seed)` | public key (1665) |
+| `seal(publicKey, purpose, aad, plaintext)` | `00 02 ‖ enc (1665) ‖ ciphertext (plaintext + 16)` |
 | `open(seed, purpose, aad, sealed)` | plaintext |
-| `sigGenerate()` | `{ privateKey (64), publicKey (1984) }` |
-| `sigPublicKey(privateKey)` | public key (1984) |
-| `sign(privateKey, purpose, message)` | signature (3375) |
+| `sigGenerate()` | `{ privateKey (96), publicKey (2689) }` |
+| `sigPublicKey(privateKey)` | public key (2689) |
+| `sign(privateKey, purpose, message)` | signature (4637–4733: `01 03 ‖ ML-DSA-87 (4627) ‖ ECDSA DER (8–104)`) |
 | `verify(publicKey, purpose, message, signature)` | `void`; throws `PqcError` unless both halves verify |
-| `keyId(publicKey)` | SHA-256 of a 1216- or 1984-byte public key (32) |
+| `keyId(publicKey)` | SHA-256 of a 1665- or 2689-byte public key (32) |
 
 No deterministic seal or signing function is exported (FD §3).
 
@@ -63,14 +67,14 @@ All byte arguments must be `Uint8Array` (a Node.js `Buffer` or a `subarray` view
 A purpose may also be a string; it is encoded as UTF-8, so any character outside printable
 ASCII is rejected with `InvalidPurpose`. Inputs are never modified.
 
-Constants (`SEAL_SUITE_ID`, `SIG_SUITE_ID`, `SEAL_PUBLIC_KEY_LENGTH`, `SEAL_OVERHEAD`,
-`SIG_SIGNATURE_LENGTH`, …) are exported and tested against `registry/suites.json`.
+Constants (`SEAL_SUITE_ID`, `SIG_SUITE_ID`, `EXPORT_SUITE_ID`, `RETIRED_SUITE_IDS`,
+`SEAL_PUBLIC_KEY_LENGTH`, `SEAL_OVERHEAD`, `SIG_SIGNATURE_MIN_LENGTH`, `SIG_SIGNATURE_MAX_LENGTH`, …) are exported and tested against `registry/suites.json`.
 
 ## Errors
 
 Every failed operation throws a `PqcError` whose `name` and `code` are one of the core's
 stable names: `InvalidPurpose`, `InvalidKey`, `UnsupportedSuite`, `Malformed`,
-`OpenFailed`, `VerifyFailed`, `RandomnessUnavailable` (FD §6). `OpenFailed` does not say
+`OpenFailed`, `VerifyFailed`, `RandomnessUnavailable`, `InvalidLength` (FD §6). `OpenFailed` does not say
 why opening failed.
 
 Arguments that are not a `Uint8Array` are rejected in TypeScript before WebAssembly is
@@ -117,6 +121,9 @@ If it is missing or fails, operations throw `RandomnessUnavailable`; there is no
   copied out; the core wipes its seeds and shared secrets on drop. Intermediate buffers
   that dependency crates allocate and free without wiping may leave fragments in
   WebAssembly linear memory, which lives as long as the module instance.
+* **Signatures are not strongly unforgeable**: the ECDSA half accepts high S (RFC 10073 allows
+  it), so a valid signature can be re-encoded into another valid one. Never use signature bytes
+  as identifiers.
 * Not reviewed by an external cryptographer (FD §9, §14 Q3).
 
 ## Building
@@ -133,7 +140,7 @@ npm test           # node:test, Node.js 22
 npm run typecheck  # type-checks the tests
 ```
 
-`scripts/build.mjs` reads the five portable-backend `--cfg` flags from the workspace's
+`scripts/build.mjs` reads the four portable-backend `--cfg` flags from the workspace's
 `.cargo/config.toml` and passes exactly those through `CARGO_ENCODED_RUSTFLAGS`, so a
 `RUSTFLAGS` in the environment cannot replace them; it refuses to run if the
 `wasm-bindgen` CLI version differs from the crate pinned in `crates/pqc-wasm/Cargo.toml`,
@@ -143,14 +150,16 @@ builds with `cargo --locked`, and prints the size and SHA-256 of the resulting `
 
 `npm test` runs, in Node.js 22 against the built package:
 
-* every case of `vectors/pqc-v1.json` (seal success cases by sealing afresh and opening with
-  the matching seed, all other cases exactly; every error case by name);
+* every case of `vectors/pqc-v2.json` (seal and export success cases by sealing or
+  encapsulating afresh and opening with the matching seed, all other cases exactly; every error
+  case by name; every retired suite id gives `UnsupportedSuite`);
 * round trips with fresh randomness (two seals and two signatures of the same input differ);
 * cross-implementation checks with `@noble/post-quantum`, `@noble/curves`, `@noble/hashes`
-  and `@noble/ciphers` (devDependencies, test-only): X-Wing public keys, byte-exact
-  reproduction of the vector seal outputs with an independent RFC 9180 key schedule,
-  seal/open in both directions, and composite signatures verified independently (and
-  made independently and verified by the core);
+  and `@noble/ciphers` (devDependencies, test-only): draft-ietf-hpke-pq-05 Appendix A.6
+  through noble's `ml_kem1024_p384` and an independent RFC 9180 key schedule, MLKEM1024-P384
+  public keys, byte-exact reproduction of the vector seal outputs, seal/open in both directions,
+  and composite ML-DSA-87 + ECDSA P-384 signatures verified independently (and made
+  independently and verified by the core);
 * negative tests at the JavaScript boundary (wrong types and lengths, every bit flip in a
   sealed message, truncations, unknown suites, half-valid signatures);
 * the constants against `registry/suites.json`.
@@ -158,9 +167,11 @@ builds with `cargo --locked`, and prints the size and SHA-256 of the resulting `
 ## Key checks and shared-secret export
 
 * `checkKemPublicKey(pk)` / `checkSigPublicKey(pk)` throw `InvalidKey` for a key `seal` or a
-  strict verifier would refuse. Seal keys are `ML-KEM-768 ek || X25519` (X-Wing order).
+  strict verifier would refuse. Seal keys are `ML-KEM-1024 ek (1568) || P-384 point (97)`,
+  signature keys `ML-DSA-87 pk (2592) || P-384 point (97)`; P-384 points only uncompressed
+  (`04 || x || y`) and on the curve.
 * `kemEncapsulateExport(pk, purpose, length)` returns `{ encapsulation, secret }` (suite
-  `0x0003`, HPKE exporter, `length` 16 to 64); `kemDecapsulateExport(seed, purpose,
+  `0x0004`, HPKE exporter, `length` 16 to 64, encapsulation 1667 bytes); `kemDecapsulateExport(seed, purpose,
   encapsulation, length)` returns the same secret. Unauthenticated and implicitly rejected:
   confirm the secret before use (`docs/security.md`).
 * Packaging: `npm pack` runs the reproducible build (`prepack`) and gives a complete tarball.
