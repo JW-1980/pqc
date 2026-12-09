@@ -31,6 +31,7 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
+    "prepack": "node scripts/build.mjs",
     "typecheck": "tsc -p tsconfig.test.json",
     "test": "node --test --experimental-strip-types \"test/*.test.ts\""
   },
