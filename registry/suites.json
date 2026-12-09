@@ -1,0 +1,78 @@
+{
+  "schema": "pqc-suites-v1",
+  "description": "Suite registry of the pqc library (docs/functional-design.md §4). Every binding reads its constants from this file or is tested against it. Sizes are in bytes; suite ids are written big-endian as the first two bytes of every sealed message and signature.",
+  "suite_id_length": 2,
+  "suites": [
+    {
+      "id": "0x0001",
+      "operation": "seal",
+      "name": "HPKE base, X-Wing / HKDF-SHA256 / ChaCha20-Poly1305",
+      "status": "built",
+      "components": {
+        "hpke_mode": "base",
+        "hpke_kem": { "name": "X-Wing", "id": "0x647a", "spec": "draft-connolly-cfrg-xwing-kem-11" },
+        "hpke_kdf": { "name": "HKDF-SHA256", "id": "0x0001" },
+        "hpke_aead": { "name": "ChaCha20-Poly1305", "id": "0x0003" },
+        "hpke_info": "purpose",
+        "hpke_aad": "suite_id (2) || len(purpose) (1) || purpose || aad"
+      },
+      "sizes": {
+        "private_key": 32,
+        "public_key": 1216,
+        "public_key_mlkem768": 1184,
+        "public_key_x25519": 32,
+        "enc": 1120,
+        "tag": 16,
+        "overhead": 1138
+      }
+    },
+    {
+      "id": "0x0002",
+      "operation": "seal",
+      "name": "reserved: level-5 encryption",
+      "status": "reserved"
+    },
+    {
+      "id": "0x0101",
+      "operation": "sign",
+      "name": "composite ML-DSA-65 + Ed25519, SHA-512",
+      "status": "built",
+      "components": {
+        "spec": "RFC 10073",
+        "algorithm": "id-MLDSA65-Ed25519-SHA512",
+        "oid": "1.3.6.1.5.5.7.6.48",
+        "prefix": "CompositeAlgorithmSignatures2025",
+        "label": "COMPSIG-MLDSA65-Ed25519-SHA512",
+        "prehash": "SHA-512",
+        "ctx": "purpose",
+        "message_representative": "prefix || label || len(ctx) (1) || ctx || SHA-512(message)",
+        "mldsa_context": "label",
+        "mldsa_signing": "hedged"
+      },
+      "sizes": {
+        "private_key": 64,
+        "private_key_mldsa65_seed": 32,
+        "private_key_ed25519_seed": 32,
+        "public_key": 1984,
+        "public_key_mldsa65": 1952,
+        "public_key_ed25519": 32,
+        "signature": 3375,
+        "signature_mldsa65": 3309,
+        "signature_ed25519": 64
+      }
+    },
+    {
+      "id": "0x0102",
+      "operation": "sign",
+      "name": "reserved: composite ML-DSA-65 + ECDSA P-256 (classical half in hardware)",
+      "status": "reserved"
+    },
+    {
+      "id": "0x0103",
+      "operation": "sign",
+      "name": "reserved: level-5 signature",
+      "status": "reserved"
+    }
+  ],
+  "key_id": { "hash": "SHA-256", "input": "raw public key bytes", "length": 32 }
+}

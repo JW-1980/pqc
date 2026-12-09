@@ -1,0 +1,13 @@
+[workspace]
+resolver = "3"
+members = ["crates/pqc"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+rust-version = "1.87"
+repository = "https://github.com/JW-1980/pqc"
+
+# Optimise dependencies in test builds: the lattice code is slow unoptimised.
+[profile.dev.package."*"]
+opt-level = 3

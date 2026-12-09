@@ -1,0 +1,13 @@
+# Portable backends only (functional design §7, research §5 pitfall 3): no SIMD or
+# hardware-specific code paths in the curve, hash and AEAD crates, so that every
+# platform runs the same, tested code. Downstream workspaces that embed `pqc` must
+# set the same flags themselves; Cargo does not propagate them. Note that a
+# RUSTFLAGS environment variable replaces these flags entirely.
+[build]
+rustflags = [
+    "--cfg", 'curve25519_dalek_backend="serial"',
+    "--cfg", 'chacha20_backend="soft"',
+    "--cfg", 'poly1305_backend="soft"',
+    "--cfg", 'sha2_backend="soft"',
+    "--cfg", 'keccak_backend="soft"',
+]

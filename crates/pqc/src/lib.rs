@@ -1,0 +1,79 @@
+//! Hybrid post-quantum seal/open and sign/verify, bytes in and bytes out.
+//!
+//! This crate is the Rust core described in `docs/functional-design.md`:
+//!
+//! * **Seal / open** (suite `0x0001`): HPKE (RFC 9180) base mode, single shot, with the
+//!   X-Wing KEM (`0x647a`, ML-KEM-768 + X25519), HKDF-SHA256 and ChaCha20-Poly1305.
+//! * **Sign / verify** (suite `0x0101`): composite ML-DSA-65 + Ed25519 with SHA-512
+//!   pre-hash, exactly as RFC 10073 (`MLDSA65-Ed25519-SHA512`). ML-DSA signing is hedged.
+//!
+//! Private keys are seeds: 32 bytes for the KEM, 64 bytes (ML-DSA seed || Ed25519 seed)
+//! for signatures. Every sealed message and signature starts with a two-byte big-endian
+//! suite id. Every operation takes a `purpose` label (1 to 255 bytes of printable ASCII,
+//! `0x20..=0x7e`), which is bound into the cryptography.
+//!
+//! ```
+//! let (seed, public_key) = pqc::kem_generate()?;
+//! let sealed = pqc::seal(&public_key, b"example/doc/v1", b"header", b"hello")?;
+//! let plaintext = pqc::open(seed.as_bytes(), b"example/doc/v1", b"header", &sealed)?;
+//! assert_eq!(&plaintext[..], b"hello");
+//!
+//! let (private, public) = pqc::sig_generate()?;
+//! let signature = pqc::sign(private.as_bytes(), b"example/doc/v1", b"message")?;
+//! pqc::verify(&public, b"example/doc/v1", b"message", &signature)?;
+//! # Ok::<(), pqc::Error>(())
+//! ```
+//!
+//! # WebAssembly
+//!
+//! The crate builds for `wasm32-unknown-unknown` as is: on that target it enables
+//! `getrandom`'s `wasm_js` feature itself, so randomness comes from
+//! `crypto.getRandomValues` (a browser, or Node.js with `globalThis.crypto`). A downstream
+//! `wasm-bindgen` crate needs nothing else to compile, but should copy the `--cfg` flags of
+//! this workspace's `.cargo/config.toml` (`curve25519_dalek_backend="serial"`,
+//! `chacha20_backend="soft"`, `poly1305_backend="soft"`, `sha2_backend="soft"`,
+//! `keccak_backend="soft"`) into its own `.cargo/config.toml` or `RUSTFLAGS`, because Cargo
+//! does not pass rustflags on to dependents. On wasm32 the dependencies already fall back to
+//! portable code; the flags make that explicit. WebAssembly gives no constant-time
+//! guarantee (see `docs/security.md`).
+//!
+//! # Features
+//!
+//! * `hazmat`: deterministic variants for test vectors only (module `hazmat`).
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+
+mod error;
+mod kem;
+mod purpose;
+mod secret;
+mod sig;
+pub mod suites;
+
+#[cfg(feature = "hazmat")]
+pub mod hazmat;
+
+pub use error::Error;
+pub use kem::{kem_generate, kem_public_key, open, seal};
+pub use secret::{KemSeed, Secret, SigPrivateKey};
+pub use sig::{sig_generate, sig_public_key, sign, verify};
+
+use sha2::{Digest, Sha256};
+
+/// Key id of a public key: the SHA-256 of its raw bytes (FD §4.3).
+///
+/// Accepts a seal public key (1216 bytes) or a signature public key (1984 bytes); any
+/// other length is [`Error::InvalidKey`]. The key's content is not otherwise checked.
+pub fn key_id(public_key: &[u8]) -> Result<[u8; 32], Error> {
+    match public_key.len() {
+        suites::SEAL_PUBLIC_KEY_LEN | suites::SIG_PUBLIC_KEY_LEN => {
+            Ok(Sha256::digest(public_key).into())
+        }
+        _ => Err(Error::InvalidKey),
+    }
+}
+
+/// Fills `buf` from the operating system generator; a failure is an error, never a default.
+fn os_random(buf: &mut [u8]) -> Result<(), Error> {
+    getrandom::fill(buf).map_err(|_| Error::RandomnessUnavailable)
+}
