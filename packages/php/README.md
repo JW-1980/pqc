@@ -1,7 +1,7 @@
 # jw-1980/pqc (PHP)
 
 **Unaudited. Not for production** until the external cryptographic review of the pqc library
-has taken place (functional design §9, §13 Q3).
+has taken place (functional design §9, §14 Q3).
 
 The PHP package of the pqc library: the **public** operations only.
 
@@ -146,3 +146,11 @@ Suites: `vectors` (all applicable cases of `vectors/pqc-v1.json` and the registr
 `wycheproof` (ML-DSA-65 verify and ML-KEM-768 encapsulation keys, including all negative
 cases), `interop` (against the Rust core; skipped with a reason if the helper is not built;
 `PQC_INTEROP_BIN` overrides its path).
+
+## Key checks and shared-secret export
+
+`Pqc::checkKemPublicKey()` and `Pqc::checkSigPublicKey()` validate stored public keys (seal keys are
+`ML-KEM-768 ek || X25519`, X-Wing order). `Pqc::kemEncapsulateExport($pk, $purpose, $length)` returns
+the 1122-byte encapsulation and a secret of 16 to 64 bytes (suite `0x0003`); decapsulation needs a
+private key and is not in this package. Install with a Composer `vcs` repository on the GitHub
+repository; the root `composer.json` maps to `packages/php/src`.

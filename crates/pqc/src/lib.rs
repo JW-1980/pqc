@@ -8,6 +8,10 @@
 //!   pre-hash (RFC 10073, `MLDSA65-Ed25519-SHA512`): the bytes after the two-byte suite id
 //!   are exactly the RFC 10073 signature. ML-DSA signing is hedged; Ed25519 verification is
 //!   strict (`docs/security.md`).
+//! * **Shared-secret export** (suite `0x0003`): the HPKE exporter with the export-only AEAD
+//!   id `0xffff`, same X-Wing keys ([`kem_encapsulate_export`], [`kem_decapsulate_export`]).
+//! * **Public-key checks**: [`check_kem_public_key`], [`check_sig_public_key`]. A seal public
+//!   key is `ML-KEM-768 ek (1184) || X25519 (32)`, the X-Wing order.
 //!
 //! Private keys are seeds: 32 bytes for the KEM, 64 bytes (ML-DSA seed || Ed25519 seed)
 //! for signatures. Every sealed message and signature starts with a two-byte big-endian
@@ -31,7 +35,7 @@
 //! The crate builds for `wasm32-unknown-unknown` as is: on that target it enables
 //! `getrandom`'s `wasm_js` feature itself, so randomness comes from
 //! `crypto.getRandomValues` (a browser, or Node.js with `globalThis.crypto`). A downstream
-//! `wasm-bindgen` crate needs nothing else to compile, but should copy the `--cfg` flags of
+//! `wasm-bindgen` crate needs nothing else to compile, and may copy the optional `--cfg` flags of
 //! this workspace's `.cargo/config.toml` (`curve25519_dalek_backend="serial"`,
 //! `chacha20_backend="soft"`, `poly1305_backend="soft"`, `sha2_backend="soft"`,
 //! `keccak_backend="soft"`) into its own `.cargo/config.toml` or `RUSTFLAGS`, because Cargo

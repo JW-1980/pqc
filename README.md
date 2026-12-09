@@ -32,6 +32,13 @@ pqc::verify(&verifying_key, b"example/release/v1", b"message", &signature)?;
 # Ok::<(), pqc::Error>(())
 ```
 
+**Seal public key layout:** `ML-KEM-768 encapsulation key (1184 bytes) || X25519 public key (32 bytes)`,
+the X-Wing order. A key in the reverse order is refused by `check_kem_public_key`.
+
+Also available: `check_kem_public_key` / `check_sig_public_key`, shared-secret export
+(`kem_encapsulate_export`, suite `0x0003`, HPKE exporter) and the `pqc` command-line tool
+(`crates/pqc-cli`). PHP is installed from the root `composer.json`.
+
 **Status: unaudited, not for production.** What has been tested, and what not, is in
 [`docs/status.md`](docs/status.md); the threat model and residual risks in
 [`docs/security.md`](docs/security.md). Run all local checks with `tools/verify.sh`.

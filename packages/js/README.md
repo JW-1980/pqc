@@ -117,7 +117,7 @@ If it is missing or fails, operations throw `RandomnessUnavailable`; there is no
   copied out; the core wipes its seeds and shared secrets on drop. Intermediate buffers
   that dependency crates allocate and free without wiping may leave fragments in
   WebAssembly linear memory, which lives as long as the module instance.
-* Not reviewed by an external cryptographer (FD §9, §13 Q3).
+* Not reviewed by an external cryptographer (FD §9, §14 Q3).
 
 ## Building
 
@@ -154,3 +154,13 @@ builds with `cargo --locked`, and prints the size and SHA-256 of the resulting `
 * negative tests at the JavaScript boundary (wrong types and lengths, every bit flip in a
   sealed message, truncations, unknown suites, half-valid signatures);
 * the constants against `registry/suites.json`.
+
+## Key checks and shared-secret export
+
+* `checkKemPublicKey(pk)` / `checkSigPublicKey(pk)` throw `InvalidKey` for a key `seal` or a
+  strict verifier would refuse. Seal keys are `ML-KEM-768 ek || X25519` (X-Wing order).
+* `kemEncapsulateExport(pk, purpose, length)` returns `{ encapsulation, secret }` (suite
+  `0x0003`, HPKE exporter, `length` 16 to 64); `kemDecapsulateExport(seed, purpose,
+  encapsulation, length)` returns the same secret. Unauthenticated and implicitly rejected:
+  confirm the secret before use (`docs/security.md`).
+* Packaging: `npm pack` runs the reproducible build (`prepack`) and gives a complete tarball.

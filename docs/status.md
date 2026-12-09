@@ -16,11 +16,12 @@ seen in the session named; everything else is under "Not run".
 
 | Part | Path | What |
 |---|---|---|
-| Rust core | `crates/pqc` | `seal`/`open` (suite `0x0001`, HPKE base mode with X-Wing, HKDF-SHA256, ChaCha20-Poly1305), `sign`/`verify` (suite `0x0101`, RFC 10073 ML-DSA-65 + Ed25519), key generation, `key_id`; `hazmat` feature with deterministic variants for tests |
+| Rust core | `crates/pqc` | `seal`/`open` (suite `0x0001`, HPKE base mode with X-Wing, HKDF-SHA256, ChaCha20-Poly1305), `sign`/`verify` (suite `0x0101`, RFC 10073 ML-DSA-65 + Ed25519), key generation, `key_id`, `check_kem_public_key`/`check_sig_public_key`, shared-secret export (suite `0x0003`, HPKE exporter); `hazmat` feature with deterministic variants for tests |
 | WebAssembly binding | `crates/pqc-wasm` | the core compiled to `wasm32-unknown-unknown` with `wasm-bindgen` 0.2.130 |
 | TypeScript package | `packages/js` (`@jw-1980/pqc`) | typed wrapper around the WebAssembly build; tests include an independent oracle on `@noble/post-quantum` (test-only) |
-| PHP package | `packages/php` (`jw-1980/pqc`) | public operations only (`seal`, `verify`, `keyId`), independent of the Rust code: ML-KEM via `paragonie/pqcrypto_compat`, X25519 and Ed25519 via libsodium; an optional native backend for PHP ≥ 8.6 with libsodium ≥ 1.0.22 |
-| Contract vectors | `vectors/pqc-v1.json` | 106 cases (seal 21, open 31, verify 38, key_id 3, kem_public_key 5, sig_public_key 5, sign 3), generated only by `cargo run -p pqc --example gen-vectors` |
+| PHP package | `packages/php` (`jw-1980/pqc`) | public operations only (`seal`, `verify`, `keyId`, `checkKemPublicKey`, `checkSigPublicKey`, `kemEncapsulateExport`), installable from the root `composer.json`, independent of the Rust code: ML-KEM via `paragonie/pqcrypto_compat`, X25519 and Ed25519 via libsodium; an optional native backend for PHP ≥ 8.6 with libsodium ≥ 1.0.22 |
+| CLI | `crates/pqc-cli` | binary `pqc`: key generation (secrets written with mode 0600, never printed), public-key, check, key-id, seal, open, sign, verify |
+| Contract vectors | `vectors/pqc-v1.json` | 169 cases (verify 38, open 32, kem_decapsulate_export 22, seal 21, kem_encapsulate_export 15, check_kem_public_key 13, check_sig_public_key 12, kem_public_key 5, sig_public_key 5, sign 3, key_id 3), generated only by `cargo run -p pqc --example gen-vectors` |
 | Third-party vectors | `vectors/third-party/` | X-Wing draft-11, RFC 10073, Wycheproof ML-KEM-768/ML-DSA-65, draft-ietf-hpke-pq-05 Appendix A.5 |
 | Checks | `tools/verify.sh` | every local check of all three packages (below); exits 2 ("INCOMPLETE") when a toolchain is missing |
 | CI | `.github/workflows/ci.yml` | runs `tools/verify.sh` on `ubuntu-latest`; **never run** (see "Not run") |

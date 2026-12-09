@@ -2,7 +2,7 @@
 
 **Unaudited.** No external cryptographer has reviewed this library or its design, and the RustCrypto
 backends it uses have no published third-party audit known to this project. Do not protect production
-data with it until that review has taken place (functional design §9, §13 Q3). What was and was not
+data with it until that review has taken place (functional design §9, §14 Q3). What was and was not
 verified is in [`status.md`](status.md).
 
 ## What the library protects
@@ -62,6 +62,17 @@ verified is in [`status.md`](status.md).
 6. **Treat `seal`'s arguments carefully.** Every argument is a byte slice; swapping `aad` and
    `plaintext` type-checks and puts the secret in the unencrypted slot. Name the variables at the
    call site.
+7. **Export secrets are unauthenticated and implicitly rejected** (suite `0x0003`, FD §4.4).
+   Anyone with the public key can make an encapsulation, and a tampered encapsulation, a wrong
+   purpose or a wrong length yields an unrelated secret instead of an error. Bind the secret to
+   an authenticated transcript or sign the encapsulation, and confirm it (a MAC or a first AEAD
+   message) before relying on it. Derive several keys from one export with your own KDF.
+8. **Check uploaded public keys** with `check_kem_public_key` / `check_sig_public_key` when you
+   store them. Seal keys are `ML-KEM-768 ek || X25519` (X-Wing order); a key in the reverse order
+   has the same length and is refused by the check, never silently reordered.
+9. **Sign a digest manifest for large inputs.** `sign` already hashes the message with SHA-512
+   (RFC 10073); there is no streaming or prehash variant. For many or very large parts, sign a
+   manifest of their SHA-256 digests with its own purpose and check each part against it.
 
 ## Edge-case rules (pinned by contract vectors in every binding)
 

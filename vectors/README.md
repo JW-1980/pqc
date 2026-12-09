@@ -50,9 +50,13 @@ Purposes, messages and aad are hex as well (they are bytes, not text).
 | `sign` | `private_key`, `purpose`, `message` | (error cases only, see below) |
 | `verify` | `public_key`, `purpose`, `message`, `signature` | `{"valid": true}` |
 | `key_id` | `public_key` | `{"output": key_id}` |
+| `check_kem_public_key` | `public_key` | `{"valid": true}` |
+| `check_sig_public_key` | `public_key` | `{"valid": true}` |
+| `kem_encapsulate_export` | `public_key`, `purpose`, `length`, `encap_seed` | `{"output": encapsulation, ...}` with the exported secret |
+| `kem_decapsulate_export` | `seed`, `purpose`, `encapsulation`, `length` | `{"output": secret}` |
 
 A failing case has `expected = {"error": "<Name>"}`, with one of the names `InvalidPurpose`,
-`InvalidKey`, `UnsupportedSuite`, `Malformed`, `OpenFailed`, `VerifyFailed` (FD §6). A binding
+`InvalidKey`, `UnsupportedSuite`, `Malformed`, `OpenFailed`, `VerifyFailed`, `InvalidLength` (FD §6). A binding
 maps its own error to these names. `RandomnessUnavailable` cannot be produced by a vector and
 has none.
 
@@ -86,6 +90,10 @@ Checks run in this order, and the first failing check decides the error:
 | `open` | purpose → seed length (32) → input shorter than 2 (`Malformed`) → suite ≠ `0x0001` (`UnsupportedSuite`) → input shorter than 1138 (`Malformed`) → anything else, including a low-order X25519 part of `enc`, `OpenFailed` |
 | `sign` | purpose → private key length (64) |
 | `verify` | purpose → public key length (1984) → input shorter than 2 (`Malformed`) → suite ≠ `0x0101` (`UnsupportedSuite`) → length ≠ 3375 (`Malformed`) → anything else, including an Ed25519 key that is not a point, `VerifyFailed` |
+| `check_kem_public_key` | length (1216) → encapsulation-key check → X25519 part not low-order (all `InvalidKey`), the same checks as `seal` |
+| `check_sig_public_key` | length (1984) → Ed25519 part a point of the prime-order subgroup (both `InvalidKey`) |
+| `kem_encapsulate_export` | purpose → length 16..=64 (`InvalidLength`) → public key as in `seal` (`InvalidKey`) |
+| `kem_decapsulate_export` | purpose → length 16..=64 (`InvalidLength`) → seed length (32, `InvalidKey`) → input shorter than 2 (`Malformed`) → suite ≠ `0x0003` (`UnsupportedSuite`) → length ≠ 1122 (`Malformed`) → low-order X25519 part of `enc` (`OpenFailed`); a tampered `enc`, wrong purpose or wrong length gives a different secret (implicit rejection), never an error |
 | `kem_public_key`, `sig_public_key`, `key_id` | length only (`InvalidKey`); `key_id` accepts 1216 or 1984 bytes |
 
 A purpose is 1 to 255 bytes, each in `0x20..=0x7e`.
