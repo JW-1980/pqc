@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Jw1980\Pqc\Tests;
 
+use Jw1980\Pqc\Internal\EcdsaP384;
 use Jw1980\Pqc\Pqc;
 use Jw1980\Pqc\PqcError;
 use Jw1980\Pqc\PqcException;
@@ -199,5 +200,25 @@ final class ApiTest extends TestCase
         self::assertNotSame(\substr($a, 2, 1568), \substr($b, 2, 1568), 'ML-KEM ciphertexts differ');
         self::assertNotSame(\substr($a, 1570, 97), \substr($b, 1570, 97), 'P-384 ephemeral points differ');
         self::assertNotSame(\substr($a, 1667), \substr($b, 1667), 'AEAD ciphertexts differ');
+    }
+
+    public function testEcdsaDerParserIsStrict(): void
+    {
+        [, , , $signature] = self::signature();
+        $der = \substr($signature, 2 + 4627);
+        self::assertNotNull(EcdsaP384::parseDer($der));
+        self::assertNull(EcdsaP384::parseDer($der . "\x00"), 'trailing byte after the SEQUENCE');
+        $inner = $der . "\x00";
+        $inner[1] = \chr(\ord($inner[1]) + 1);
+        self::assertNull(EcdsaP384::parseDer($inner), 'trailing byte inside the SEQUENCE');
+        self::assertNull(EcdsaP384::parseDer("\x30\x81" . \substr($der, 1)), 'long-form length');
+        self::assertNull(EcdsaP384::parseDer("\x31" . \substr($der, 1)), 'wrong tag');
+        $enc = static fn(string $r, string $s): string => "\x30" . \chr(4 + \strlen($r) + \strlen($s))
+            . "\x02" . \chr(\strlen($r)) . $r . "\x02" . \chr(\strlen($s)) . $s;
+        self::assertNotNull(EcdsaP384::parseDer($enc("\x01", "\x01")));
+        self::assertNull(EcdsaP384::parseDer($enc("\x00\x01", "\x01")), 'non-minimal leading zero');
+        self::assertNull(EcdsaP384::parseDer($enc("\x81", "\x01")), 'negative');
+        self::assertNull(EcdsaP384::parseDer($enc("\x00", "\x01")), 'zero');
+        self::assertNull(EcdsaP384::parseDer($enc('', "\x01")), 'empty INTEGER');
     }
 }

@@ -451,6 +451,11 @@ mod tests {
         let mut trailing = der.clone();
         trailing.push(0);
         assert!(parse_ecdsa_der(&trailing).is_none());
+        // A trailing byte inside the SEQUENCE (its length adjusted to cover it).
+        let mut inner = der.clone();
+        inner.push(0);
+        inner[1] += 1;
+        assert!(parse_ecdsa_der(&inner).is_none());
         let mut long_form = vec![0x30, 0x81, der[1]];
         long_form.extend_from_slice(&der[2..]);
         assert!(parse_ecdsa_der(&long_form).is_none());
