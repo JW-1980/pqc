@@ -8,8 +8,18 @@ Hybrid post-quantum encryption and signatures, bytes in and bytes out.
   RFC 10073.
 
 The design is in [`docs/functional-design.md`](docs/functional-design.md) and the suite
-registry in [`registry/suites.json`](registry/suites.json). This repository holds the Rust
-core (`crates/pqc`); the WebAssembly, TypeScript and PHP packages are not built yet.
+registry in [`registry/suites.json`](registry/suites.json). This repository holds three
+implementations of the same contract:
+
+- `crates/pqc`: the Rust core (RustCrypto backends), with a `hazmat` feature for
+  deterministic tests;
+- `crates/pqc-wasm` and `packages/js`: the WebAssembly build of the core and the TypeScript
+  package around it;
+- `packages/php`: an independent PHP implementation (ML-KEM and ML-DSA from the PHP side,
+  X25519 and Ed25519 from libsodium).
+
+All three must pass the contract vectors in [`vectors/pqc-v1.json`](vectors/pqc-v1.json),
+generated only by `cargo run -p pqc --example gen-vectors`.
 
 ```rust
 let (seed, public_key) = pqc::kem_generate()?;

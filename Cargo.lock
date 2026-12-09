@@ -115,7 +115,6 @@ version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
 dependencies = [
- "getrandom",
  "hybrid-array",
  "rand_core",
 ]
@@ -216,7 +215,6 @@ dependencies = [
  "js-sys",
  "libc",
  "r-efi",
- "rand_core",
  "wasm-bindgen",
 ]
 
@@ -360,7 +358,6 @@ dependencies = [
  "hybrid-array",
  "kem",
  "module-lattice",
- "pkcs8",
  "rand_core",
  "sha3",
  "shake",
@@ -413,20 +410,29 @@ name = "pqc"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "chacha20",
  "chacha20poly1305",
+ "cmov",
+ "ctutils",
+ "curve25519-dalek",
  "ed25519-dalek",
  "getrandom",
  "hex",
  "hkdf",
  "hpke",
+ "keccak",
  "ml-dsa",
  "ml-kem",
+ "module-lattice",
+ "poly1305",
  "pqc",
  "rand_core",
  "serde",
  "serde_json",
  "sha2",
+ "sha3",
  "x-wing",
+ "x25519-dalek",
  "zeroize",
 ]
 

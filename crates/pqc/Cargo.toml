@@ -26,6 +26,26 @@ ml-kem = { version = "=0.3.7", default-features = false, features = ["zeroize"] 
 x-wing = { version = "=0.1.1", default-features = false, features = ["zeroize"] }
 sha2 = { version = "=0.11.3", default-features = false }
 zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
+# Called directly: the contributory check on the recipient's X25519 public key in `seal`
+# (`kem.rs`, FD §7). Same version and features as the copy hpke uses.
+x25519-dalek = { version = "=3.0.0", default-features = false, features = ["static_secrets", "zeroize"] }
+
+# Not called directly. Security floors for transitive dependencies (review F4): Cargo.lock
+# pins the tested versions in this workspace only; a workspace that depends on `pqc`
+# resolves its own versions, and the caret requirements of hpke, ed25519-dalek,
+# x25519-dalek, ml-kem and ml-dsa would allow older, vulnerable releases (for example
+# curve25519-dalek 5.0.0, RUSTSEC-2026-0620, AVX-512 scalar multiplication). Each entry is
+# a minimum (the tested, locked version), not an exact pin, so that a dependent can still
+# take a later patch release with a security fix. default-features = false: these entries
+# add no features; the features come from the crates that use them.
+curve25519-dalek = { version = "5.1.0", default-features = false } # >= RUSTSEC-2026-0620 fix (5.1.0)
+ctutils = { version = "0.4.9", default-features = false }          # >= RUSTSEC-2026-0385 fix (0.4.4)
+cmov = { version = "0.5.4", default-features = false }             # >= RUSTSEC-2026-0003 fix (0.4.4)
+keccak = { version = "0.2.2", default-features = false }           # >= RUSTSEC-2026-0012 fix (0.1.6)
+module-lattice = { version = "0.2.6", default-features = false }   # ML-KEM/ML-DSA arithmetic
+sha3 = { version = "0.12.0", default-features = false }            # X-Wing combiner, ML-KEM/ML-DSA hashes
+chacha20 = { version = "0.10.2", default-features = false }        # AEAD stream cipher
+poly1305 = { version = "0.9.1", default-features = false }         # AEAD authenticator
 
 # Browser builds: getrandom uses crypto.getRandomValues through wasm-bindgen. This crate
 # is the browser core (FD D5), so enabling the JS backend on wasm32-unknown-unknown is the
@@ -33,15 +53,22 @@ zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 getrandom = { version = "=0.4.4", features = ["wasm_js"] }
 
+# The crypto dev-dependencies use exactly the feature set of the normal build (review F2):
+# default features off, so that a test build does not switch on, for example, ml-kem's
+# `alloc` feature (which changes how ML-KEM encryption expands its matrix). The tests then
+# exercise the code that ships. `tools/verify.sh` fails if the two feature sets differ.
 [dev-dependencies]
 pqc = { path = ".", features = ["hazmat"] }
-ml-kem = { version = "=0.3.7", features = ["zeroize", "hazmat"] }
+ml-kem = { version = "=0.3.7", default-features = false, features = ["zeroize"] }
+hkdf = { version = "=0.13.0", default-features = false }
+chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["zeroize"] }
+# Test vector generation only: Ed25519 edge cases and the non-contributory X-Wing case.
+curve25519-dalek = { version = "=5.1.0", default-features = false }
+sha3 = { version = "=0.12.0", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 hex = "0.4"
 base64 = "0.22"
-hkdf = "=0.13.0"
-chacha20poly1305 = "=0.11.0"
 
 [[example]]
 name = "gen-vectors"

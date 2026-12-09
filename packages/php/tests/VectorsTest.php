@@ -71,10 +71,10 @@ final class VectorsTest extends TestCase
         foreach (\array_keys($counts) as $op) {
             self::assertContains($op, [...self::APPLICABLE, ...self::NOT_APPLICABLE], "unknown op $op");
         }
-        self::assertSame(88, \array_sum($counts));
-        self::assertSame(27, $counts['verify']);
+        self::assertSame(106, \array_sum($counts));
+        self::assertSame(38, $counts['verify']);
         self::assertSame(3, $counts['key_id']);
-        self::assertSame(16, $counts['seal']);
+        self::assertSame(21, $counts['seal']);
     }
 
     /** @param array<string, mixed> $case */
@@ -163,6 +163,42 @@ final class VectorsTest extends TestCase
         foreach (Interop::run($requests) as $i => $answer) {
             self::assertSame(['ok', $plaintexts[$i]], $answer);
         }
+    }
+
+    /**
+     * Ed25519 strictness (functional design §7, docs/security.md "Ed25519 rule"): the
+     * `verify/ed-*` cases pin the accept/reject answer of libsodium's
+     * `sodium_crypto_sign_verify_detached` to that of the Rust core (ed25519-dalek
+     * `verify_strict`). If a libsodium upgrade on the host changes the rule (libsodium's
+     * unreleased master branch uses the cofactored equation, which accepts
+     * `ed-r-plus-torsion`, `ed-mixed-order-key` and `ed-small-order-r`), this test and
+     * testVerify fail and name the libsodium version.
+     */
+    public function testEd25519StrictnessMatchesTheCore(): void
+    {
+        $seen = 0;
+        $accepted = [];
+        foreach (self::verifyCases() as $id => [$case]) {
+            if (!\str_starts_with($id, 'verify/ed-')) {
+                continue;
+            }
+            ++$seen;
+            $in = \array_map(Repo::unhex(...), $case['inputs']);
+            try {
+                Pqc::verify($in['public_key'], $in['purpose'], $in['message'], $in['signature']);
+                $got = 'valid';
+                $accepted[] = $id;
+            } catch (PqcException $e) {
+                $got = $e->errorName();
+            }
+            self::assertSame(
+                $case['expected']['error'] ?? 'valid',
+                $got,
+                "$id with libsodium " . \SODIUM_LIBRARY_VERSION . ': Ed25519 rule differs from the Rust core',
+            );
+        }
+        self::assertSame(11, $seen);
+        self::assertSame(['verify/ed-mixed-order-key-h-0-mod-8'], $accepted);
     }
 
     /** @param array<string, mixed> $signature */

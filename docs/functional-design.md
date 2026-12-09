@@ -31,7 +31,7 @@ one recipe; this library is that recipe.
 | # | Decision | Reason |
 |---|---|---|
 | D1 | **Key encapsulation: X-Wing** (ML-KEM-768 + X25519; HPKE KEM id `0x647a`) | The only hybrid KEM that is at the same time named by NIST SP 800-227 as its example, specified with test vectors (draft-connolly-cfrg-xwing-kem-11, identical to MLKEM768-X25519 in the CFRG concrete-hybrid-kems draft), shipped in libsodium 1.0.22 and PHP 8.6, and available in Rust, JavaScript and PHP. It binds the X25519 ciphertext and public key itself. |
-| D2 | **Encryption: HPKE base mode, single shot** — KEM `0x647a`, KDF HKDF-SHA256 `0x0001`, AEAD ChaCha20-Poly1305 `0x0003` | HPKE (RFC 9180) is the standard way to turn a KEM into public-key encryption; we do not write a key schedule ourselves. ChaCha20-Poly1305 is constant-time in software (WebAssembly, PHP), AES is not. Single shot avoids the nonce-reuse class of bugs found in two HPKE libraries. |
+| D2 | **Encryption: HPKE base mode, single shot** — KEM `0x647a`, KDF HKDF-SHA256 `0x0001`, AEAD ChaCha20-Poly1305 `0x0003` | HPKE (RFC 9180) is the standard way to turn a KEM into public-key encryption; the Rust core does not write a key schedule itself (it uses the `hpke` crate). This exact combination is a standard pairing: draft-ietf-hpke-pq-05 Appendix A.5 ("MLKEM768-X25519, HKDF-SHA256, ChaCha20Poly1305") has an official test vector for it, which the core passes (`vectors/third-party/hpke-pq/`). ChaCha20-Poly1305 is constant-time in software (WebAssembly, PHP), AES is not. Single shot avoids the nonce-reuse class of bugs found in two HPKE libraries. **Exception, PHP:** the PHP package contains its own RFC 9180 base-mode key schedule and single-shot seal (about 40 lines, `packages/php/src/Internal/Hpke.php`), because the maintained PHP HPKE library (`paragonie/hpke`) requires ext-gmp and ECC libraries that shared hosting cannot be assumed to have. It is proven byte-exact against the core: with each seal vector's encapsulation seed it reproduces the core's sealed bytes, and its seals open in the core. |
 | D3 | **Signature: composite ML-DSA-65 + Ed25519 with SHA-512 pre-hash** (RFC 10073, `MLDSA65-Ed25519-SHA512`) | A published standard since November 2026. Both halves must verify. Keys are seeds. Domain separation is built in. |
 | D4 | **Security level 3** (ML-KEM-768, ML-DSA-65) | Recommended by BSI TR-02102-1, "acceptable" for AIVD/CWI/TNO. The only standard level-5 hybrid KEM (MLKEM1024-P384) does not exist in libsodium or PHP. A suite id is reserved for level 5 (§4). This is an open question for the operator (§13). |
 | D5 | **One Rust core**, compiled to native and to WebAssembly; a TypeScript package wraps the WebAssembly build | One implementation of the secret-key operations instead of three. The browser no longer holds long-term post-quantum secrets in pure JavaScript, which its own library says is not constant-time. |
@@ -100,7 +100,10 @@ public key  = ML-DSA-65 public key (1952) || Ed25519 public key (32)            
 private key = ML-DSA-65 seed (32) || Ed25519 seed (32)                                  =   64 bytes
 ```
 
-Exactly as RFC 10073 prescribes, with `ctx = purpose`:
+The bytes after the two-byte suite id are exactly the RFC 10073 signature (`mldsaSig || tradSig`) and the
+public and private keys are exactly the RFC 10073 encodings, with `ctx = purpose`. The suite id itself is not
+part of the RFC signature and is not covered by `M'` (it selects the algorithm; the label inside `M'` binds
+the algorithm cryptographically). The message representative is:
 
 ```
 M' = "CompositeAlgorithmSignatures2025" || "COMPSIG-MLDSA65-Ed25519-SHA512" || len(ctx) (1) || ctx || SHA-512(M)
@@ -131,7 +134,7 @@ The library has a deliberately small error set, and decryption does not say *why
 | Error | When |
 |---|---|
 | `InvalidPurpose` | empty, longer than 255 bytes or not printable ASCII |
-| `InvalidKey` | wrong length, or a public key that fails the ML-KEM encapsulation-key check |
+| `InvalidKey` | wrong length; a seal public key that fails the ML-KEM encapsulation-key check or whose X25519 part is a low-order point (all-zero X25519 shared secret, §7) |
 | `UnsupportedSuite` | the first two bytes are not a built suite |
 | `Malformed` | the message is too short or has the wrong length for its suite |
 | `OpenFailed` | any failure to open a sealed message |
@@ -140,6 +143,17 @@ The library has a deliberately small error set, and decryption does not say *why
 
 There is no partial success, no warning result and no fallback.
 
+Two notes on where an error lands:
+
+- In `verify`, an Ed25519 half of the public key that is the right length but does not decode to a curve
+  point gives `VerifyFailed`, not `InvalidKey`: RFC 10073 §3.3 step 2 treats an undecodable component key as
+  an invalid signature. `InvalidKey` in `verify` means only a public key of the wrong length.
+- `seal` can in theory return `Malformed` for a plaintext beyond the AEAD's length limit (about 256 GiB),
+  which is outside that error's usual meaning; it is unreachable in practice.
+
+The error precedence (which check wins when several inputs are wrong) is fixed in `vectors/README.md` and
+tested in every binding.
+
 ## 7. Failure and misuse analysis
 
 | Risk | Treatment |
@@ -147,15 +161,17 @@ There is no partial success, no warning result and no fallback.
 | A caller disables the post-quantum half | Impossible: no such parameter exists. |
 | Downgrade by an attacker | The suite id is authenticated (HPKE `aad`); there is only one suite per operation; unknown ids are refused. |
 | Cross-purpose replay | Purpose is bound in `info`/`ctx` and again in `aad`. |
-| Malformed public key | Length check plus the FIPS 203 encapsulation-key check before use. |
+| Malformed public key | Length check, the FIPS 203 encapsulation-key check, and the X25519 contributory check (below) before use. |
 | Malformed private key | Cannot exist: private keys are seeds. |
 | Nonce reuse | Single-shot HPKE with a fresh encapsulation per message; no reusable context is exposed. |
 | Weak randomness | The operating system generator (`getrandom`; `crypto.getRandomValues` in the browser; `random_bytes` in PHP). A failure of the generator is an error, never a silent default. |
-| Secrets left in memory | Seeds and shared secrets are zeroised on drop in the Rust core. JavaScript and PHP callers hold copies the library cannot wipe; this is documented, not hidden. |
+| Secrets left in memory | **Best effort only.** The Rust core wipes what it owns on drop: seeds and private keys (`Secret`), the encapsulation seed and signing randomness, the opened plaintext, and, through the enabled `zeroize` features, the hpke shared secret and the x-wing, ml-kem, ml-dsa and dalek key types. Intermediates inside the dependencies are **not** all wiped: x-wing 0.1.1 copies the 64-byte ML-KEM seed `d‖z`, the 32-byte X25519 secret (`expand_key`/`read_from`) and the ML-KEM shared secret `ss_M` into stack arrays it does not clear; ml-dsa 0.1.2 leaves the signing randomness `rnd` and `rho''` on the stack (review F7, 9 December 2026). libsodium wipes the equivalents. JavaScript and PHP callers hold copies the library cannot wipe; this is documented, not hidden. |
 | Timing leaks in pure JavaScript or PHP | Secret-key operations run only in the Rust core (native or WebAssembly). WebAssembly is better than JavaScript here but is not a constant-time guarantee; this residual risk is stated in `security.md`. |
-| Backend bug in an unaudited crate | Exact version pins, standard test vectors including negative ones (§9), a second implementation as test oracle, and D9 so the backend can be replaced. |
-| An all-zero X25519 result (non-contributory share) | Accepted, as the X-Wing draft specifies: its security proof does not need the check, and rejecting would differ from libsodium and PHP. Recorded here as a deliberate choice. |
-| X-Wing is not yet an RFC | The construction is byte-identical in the CFRG draft and in libsodium; the vectors of the draft are part of the suite. A change would become a new suite id. |
+| Backend bug in an unaudited crate | Exact version pins of the direct dependencies and minimum versions (security floors) for the security-relevant transitive ones, so that a dependent workspace cannot resolve a known-vulnerable release (`docs/security.md` "For dependent workspaces"); standard test vectors including negative ones (§9), among them the official HPKE-PQ vector for this exact ciphersuite; independent test oracles that share only primitives with the code under test (the key schedule in the Rust tests, `@noble/*` in the JavaScript tests); and D9 so the backend can be replaced. |
+| An all-zero X25519 result (non-contributory share) | **Rejected** in both directions, as libsodium 1.0.22's X-Wing and ext-sodium do (operator decision, 9 December 2026, after review F1). `seal` refuses a public key whose X25519 part is a low-order point (`InvalidKey`); `open` refuses a message whose X25519 ciphertext part is one (`OpenFailed`, through the `hpke` crate's `XWingRejectNonContrib`). Rationale: draft-connolly-cfrg-xwing-kem-11 is silent on the all-zero case (RFC 7748 §6.1 lets an implementation abort), so implementations inherit their X25519 library's behaviour; libsodium and PHP reject, and the CFRG has said the RFC will pick one behaviour. Rejecting everywhere gives one accept/reject answer on all three platforms; confidentiality never depended on it (the ML-KEM half and the combiner still protect the message). An earlier version of this row said the draft specifies acceptance and that rejecting would differ from libsodium and PHP; both statements were wrong. The checks branch only on public data (the recipient's public key, the X25519 part of `enc`). If the X-Wing RFC chooses acceptance, this becomes a new decision. Contract vectors `seal/pk-x25519-*` and `open/non-contributory-*` pin the behaviour in every binding. |
+| X-Wing is not yet an RFC | The construction is byte-identical in the CFRG draft and in libsodium; the vectors of the draft, and the HPKE-PQ draft's vector for the whole ciphersuite, are part of the suite. A change would become a new suite id. |
+| Ed25519 verification rule differs between libraries | The rule is fixed: ed25519-dalek `verify_strict` (canonical S, no small-order R or A, canonical R, cofactorless equation), which equals libsodium 1.0.18–1.0.22 on every pinned edge case. Eleven `verify/ed-*` contract vectors pin it in every binding; libsodium's unreleased master branch moves to the cofactored equation and would fail three of them (`docs/security.md`). |
+| Misuse by callers (key reuse, signature bytes as identifiers, hazmat) | Rules in `docs/security.md` "Rules for callers". |
 
 ## 8. Packages
 
@@ -168,9 +184,10 @@ There is no partial success, no warning result and no fallback.
 
 ## 9. Evidence required before anything is called done
 
-1. **Standard vectors, in the Rust core:** the X-Wing draft vectors; RFC 10073 vectors for
-   MLDSA65-Ed25519-SHA512; Wycheproof ML-KEM-768 and ML-DSA-65 files including the negative cases, to the
-   extent the core's API can reach them. A vector set that could not be obtained is reported as not run.
+1. **Standard vectors, in the Rust core:** the X-Wing draft vectors; the HPKE-PQ vector for exactly this
+   ciphersuite (draft-ietf-hpke-pq-05 Appendix A.5); RFC 10073 vectors for MLDSA65-Ed25519-SHA512;
+   Wycheproof ML-KEM-768 and ML-DSA-65 files including the negative cases, to the extent the core's API can
+   reach them. A vector set that could not be obtained is reported as not run.
 2. **Own vectors:** `vectors/*.json`, generated by the Rust core with fixed seeds, covering every operation
    and every error. They are the contract between the bindings.
 3. **Cross-implementation:** the TypeScript and PHP packages run the same vector files; additionally a
@@ -179,9 +196,15 @@ There is no partial success, no warning result and no fallback.
    composite signature.
 4. **Negative tests:** wrong purpose, wrong `aad`, flipped byte in every field, truncated input, unknown
    suite id, a signature with one valid and one invalid half (both orders), a public key failing the
-   encapsulation-key check. A test that still passes when a check is removed is not a test.
+   encapsulation-key check, low-order X25519 parts in a public key and in `enc`, and the Ed25519 edge cases
+   (small-order and mixed-order keys and R, non-canonical encodings, S + L). A test that still passes when a
+   check is removed is not a test: the checks for the X25519 contributory rule and the Ed25519 rule were each
+   removed once and the tests failed (`status.md`).
 5. **A sceptical read-only review** of the result by a separate reviewer, with findings and their status in
    `status.md`.
+6. **The test build uses the shipped feature set** of the crypto dependencies, and the suite also passes
+   without the workspace's `--cfg` flags (the configuration a dependent gets by default); `tools/verify.sh`
+   checks both.
 
 This is not a substitute for a review by an external cryptographer, which `boekhouderv3` already requires
 (PQC-AUDIT-A9, FO §11.5) and which has not taken place.

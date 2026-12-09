@@ -4,6 +4,10 @@
 //! confidentiality of every message sealed with it; deterministic ML-DSA signing gives up
 //! the hedging against fault and side-channel attacks that [`crate::sign`] provides. The
 //! WebAssembly and PHP packages must not export anything from this module.
+//!
+//! Feature unification: enabling `hazmat` anywhere in a build (for example through a crate
+//! that lists `pqc` with this feature as a normal dependency) makes this module available
+//! to every crate in that build. Products must enable it only in `[dev-dependencies]`.
 
 use crate::{Error, kem, sig};
 

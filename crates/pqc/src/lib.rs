@@ -5,7 +5,9 @@
 //! * **Seal / open** (suite `0x0001`): HPKE (RFC 9180) base mode, single shot, with the
 //!   X-Wing KEM (`0x647a`, ML-KEM-768 + X25519), HKDF-SHA256 and ChaCha20-Poly1305.
 //! * **Sign / verify** (suite `0x0101`): composite ML-DSA-65 + Ed25519 with SHA-512
-//!   pre-hash, exactly as RFC 10073 (`MLDSA65-Ed25519-SHA512`). ML-DSA signing is hedged.
+//!   pre-hash (RFC 10073, `MLDSA65-Ed25519-SHA512`): the bytes after the two-byte suite id
+//!   are exactly the RFC 10073 signature. ML-DSA signing is hedged; Ed25519 verification is
+//!   strict (`docs/security.md`).
 //!
 //! Private keys are seeds: 32 bytes for the KEM, 64 bytes (ML-DSA seed || Ed25519 seed)
 //! for signatures. Every sealed message and signature starts with a two-byte big-endian
@@ -35,11 +37,16 @@
 //! `keccak_backend="soft"`) into its own `.cargo/config.toml` or `RUSTFLAGS`, because Cargo
 //! does not pass rustflags on to dependents. On wasm32 the dependencies already fall back to
 //! portable code; the flags make that explicit. WebAssembly gives no constant-time
-//! guarantee (see `docs/security.md`).
+//! guarantee (see `docs/security.md`). The `wasm_js` backend imports from JavaScript, so on a
+//! non-JavaScript WebAssembly host the module fails to instantiate (fail-closed).
 //!
 //! # Features
 //!
-//! * `hazmat`: deterministic variants for test vectors only (module `hazmat`).
+//! * `hazmat`: deterministic variants for test vectors only (module `hazmat`). It does not
+//!   change [`seal`] or [`sign`], but Cargo unifies features across a build: if any crate in
+//!   a product's dependency graph enables `pqc/hazmat`, the module is callable from every
+//!   crate in that build. Enable it in `[dev-dependencies]` only, and check
+//!   `cargo tree -e normal,features -i pqc` (see `docs/security.md`, "Rules for callers").
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 

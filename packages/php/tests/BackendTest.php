@@ -45,7 +45,8 @@ final class BackendTest extends TestCase
 
     /**
      * Native backend (ext-sodium with libsodium >= 1.0.22, PHP >= 8.6): its seals open in
-     * the Rust core and it refuses the modulus-check key. Skipped where it does not exist.
+     * the Rust core and it refuses the modulus-check key and the low-order X25519 keys.
+     * Skipped where it does not exist.
      */
     public function testNativeBackendAgainstRust(): void
     {
@@ -60,7 +61,7 @@ final class BackendTest extends TestCase
         $sealed = Sealer::seal(new NativeKem(), Repo::unhex($key['public_key']), 'pqc/native/v1', 'aad', 'native seal');
         self::assertSame([['ok', 'native seal']], Interop::run([['open', Repo::unhex($key['seed']), 'pqc/native/v1', 'aad', $sealed]]));
         foreach ($vectors['cases'] as $case) {
-            if ($case['id'] === 'seal/pk-modulus') {
+            if ($case['id'] === 'seal/pk-modulus' || \str_starts_with($case['id'], 'seal/pk-x25519-')) {
                 VectorsTest::assertErrorName('InvalidKey', static fn() => Sealer::seal(new NativeKem(), Repo::unhex($case['inputs']['public_key']), 'pqc/native/v1', '', 'x'));
             }
         }

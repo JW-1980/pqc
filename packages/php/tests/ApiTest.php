@@ -101,9 +101,8 @@ final class ApiTest extends TestCase
 
     /**
      * An X25519 half that is a low-order point makes the shared X25519 secret all-zero.
-     * ext-sodium (and libsodium 1.0.22's own X-Wing) refuse that, so PHP reports InvalidKey.
-     * NOTE: the Rust core accepts such keys (FD §7 "non-contributory share"); this is a
-     * documented divergence (README.md), not an accident.
+     * ext-sodium (and libsodium 1.0.22's own X-Wing) refuse that, so PHP reports InvalidKey,
+     * as the Rust core does (FD §7 "non-contributory share"; vectors `seal/pk-x25519-*`).
      */
     public function testLowOrderX25519HalfIsRefused(): void
     {

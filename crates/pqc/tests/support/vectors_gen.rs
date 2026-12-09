@@ -8,9 +8,16 @@
 
 #![allow(dead_code)]
 
+use crate::hpke_oracle::seal_with_shared_secret;
+use curve25519_dalek::constants::EIGHT_TORSION;
+use curve25519_dalek::edwards::EdwardsPoint;
+use curve25519_dalek::scalar::Scalar;
+use ml_kem::EncapsulationKey768;
 use pqc::Error;
-use pqc::hazmat::{ENCAP_SEED_LEN, seal_with_encap_seed};
+use pqc::hazmat::{ENCAP_SEED_LEN, seal_with_encap_seed, sign_deterministic};
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha512};
+use sha3::Sha3_256;
 
 pub const SCHEMA: &str = "pqc-vectors-v1";
 const PURPOSE: &[u8] = b"pqc/vectors/v1";
@@ -74,12 +81,11 @@ fn signature_for(
         let same = prev["private_key"] == h(private)
             && prev["purpose"] == h(purpose)
             && prev["message"] == h(message);
-        if same {
-            if let Ok(sig) = hex::decode(prev["signature"].as_str().unwrap_or_default()) {
-                if pqc::verify(public, purpose, message, &sig).is_ok() {
-                    return sig;
-                }
-            }
+        if same
+            && let Ok(sig) = hex::decode(prev["signature"].as_str().unwrap_or_default())
+            && pqc::verify(public, purpose, message, &sig).is_ok()
+        {
+            return sig;
         }
     }
     pqc::sign(private, purpose, message).expect("sign")
@@ -104,6 +110,282 @@ fn undecodable_ed25519_key() -> [u8; 32] {
         }
     }
     unreachable!("about half of all y values are not on the curve")
+}
+
+// ---- X25519 low-order points (non-contributory shares, review F1) ----------------------
+
+/// X25519 public values for which X25519(k, u) is all zeros for every scalar k: low-order
+/// points, including a non-canonical encoding (u = p, which reduces to 0). From the
+/// low-order list that libsodium checks (`crypto_scalarmult/curve25519/ref10/x25519_ref10.c`).
+pub fn x25519_low_order_points() -> Vec<(&'static str, &'static str, [u8; 32])> {
+    let mut u_p = [0xffu8; 32];
+    u_p[0] = 0xed;
+    u_p[31] = 0x7f;
+    let order8: [u8; 32] =
+        hex::decode("e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800")
+            .unwrap()
+            .try_into()
+            .unwrap();
+    let mut u1 = [0u8; 32];
+    u1[0] = 1;
+    let mut u_p_minus_1 = u_p;
+    u_p_minus_1[0] = 0xec;
+    vec![
+        ("u0", "u = 0 (order 2)", [0u8; 32]),
+        ("u1", "u = 1 (order 4)", u1),
+        ("order8", "a point of order 8", order8),
+        (
+            "u-p-minus-1",
+            "u = p - 1 (a low-order point of the twist)",
+            u_p_minus_1,
+        ),
+        ("u-p", "u = p, a non-canonical encoding of u = 0", u_p),
+    ]
+}
+
+/// The X25519 part of an X-Wing public key replaced by `pk_x`.
+pub fn with_x25519_public_part(pk: &[u8], pk_x: &[u8; 32]) -> Vec<u8> {
+    [&pk[..1184], &pk_x[..]].concat()
+}
+
+/// A sealed message built by hand (draft-connolly-cfrg-xwing-kem-11 §5.4 with a chosen
+/// X25519 part), so that an X-Wing that ACCEPTS an all-zero X25519 shared secret opens it.
+///
+/// `ct_x` is put into the ciphertext as is and `ss_x` is used as the X25519 shared secret
+/// in the combiner `SHA3-256(ss_M || ss_X || ct_X || pk_X || XWingLabel)`; the ML-KEM part
+/// is an honest encapsulation with randomness `m`. The HPKE part is the independent oracle
+/// (`hpke_oracle.rs`). With `ct_x = X25519(e, 9)` and `ss_x = X25519(e, pk_X)` this is an
+/// ordinary seal (checked in `tests/noncontributory.rs`).
+pub fn seal_with_x25519_part(
+    pk: &[u8],
+    purpose: &[u8],
+    aad: &[u8],
+    plaintext: &[u8],
+    m: &[u8; 32],
+    ct_x: &[u8; 32],
+    ss_x: &[u8; 32],
+) -> Vec<u8> {
+    let (pk_m, pk_x) = pk.split_at(1184);
+    let ek = ml_kem::kem::Key::<EncapsulationKey768>::try_from(pk_m)
+        .ok()
+        .and_then(|k| EncapsulationKey768::new(&k).ok())
+        .expect("valid ML-KEM encapsulation key");
+    let (ct_m, ss_m) = ek.encapsulate_deterministic(&(*m).into());
+    let ss: [u8; 32] = Sha3_256::new()
+        .chain_update(ss_m.as_slice())
+        .chain_update(ss_x)
+        .chain_update(ct_x)
+        .chain_update(pk_x)
+        .chain_update(br"\.//^\")
+        .finalize()
+        .into();
+    let hpke_aad = [&[0x00, 0x01, purpose.len() as u8][..], purpose, aad].concat();
+    let ciphertext = seal_with_shared_secret(&ss, purpose, &hpke_aad, plaintext);
+    [&[0x00, 0x01][..], ct_m.as_slice(), ct_x, &ciphertext].concat()
+}
+
+// ---- Ed25519 edge cases (review F3) ----------------------------------------------------
+
+/// One crafted Ed25519 case: public key A, signature R || S, over the message `M'`.
+pub struct EdCase {
+    pub name: &'static str,
+    pub comment: &'static str,
+    pub message: Vec<u8>,
+    pub ed_public: [u8; 32],
+    pub ed_signature: [u8; 64],
+}
+
+fn ed_h(r: &[u8; 32], a: &[u8; 32], m: &[u8]) -> Scalar {
+    let out: [u8; 64] = Sha512::new()
+        .chain_update(r)
+        .chain_update(a)
+        .chain_update(m)
+        .finalize()
+        .into();
+    Scalar::from_bytes_mod_order_wide(&out)
+}
+
+fn rs(r: &[u8; 32], s: &[u8; 32]) -> [u8; 64] {
+    let mut out = [0u8; 64];
+    out[..32].copy_from_slice(r);
+    out[32..].copy_from_slice(s);
+    out
+}
+
+/// Adds the group order L to a canonical scalar encoding (S + L, non-canonical, < 2^253).
+fn plus_l(s: &[u8; 32]) -> [u8; 32] {
+    const L: [u8; 32] = [
+        0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde,
+        0x14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10,
+    ];
+    let mut out = [0u8; 32];
+    let mut carry = 0u16;
+    for i in 0..32 {
+        let v = u16::from(s[i]) + u16::from(L[i]) + carry;
+        out[i] = v as u8;
+        carry = v >> 8;
+    }
+    out
+}
+
+/// Ed25519 edge cases in the style of "Taming the many EdDSAs" (Chalkias et al., 2020),
+/// adapted from the reviewer's generator: each is signed over the composite `M'` for
+/// `purpose` and a per-case message, so that only the Ed25519 half decides.
+pub fn ed25519_edge_cases(purpose: &[u8]) -> Vec<EdCase> {
+    let m_prime =
+        |message: &[u8]| pqc::hazmat::message_representative(purpose, message).expect("purpose");
+    let a = Scalar::from_bytes_mod_order([7u8; 32]);
+    let r = Scalar::from_bytes_mod_order([9u8; 32]);
+    let t8: EdwardsPoint = EIGHT_TORSION[1]; // a point of order 8
+    let a_pt = EdwardsPoint::mul_base(&a);
+    let a_bytes = a_pt.compress().to_bytes();
+    let r_bytes = EdwardsPoint::mul_base(&r).compress().to_bytes();
+    let identity = EdwardsPoint::default().compress().to_bytes();
+    let small = t8.compress().to_bytes();
+    let mut noncanonical_identity = [0xffu8; 32]; // y = p + 1
+    noncanonical_identity[0] = 0xee;
+    noncanonical_identity[31] = 0x7f;
+    let zero = [0u8; 32];
+    let mut out = Vec::new();
+    let mut push = |name, comment, message: Vec<u8>, ed_public, ed_signature| {
+        out.push(EdCase {
+            name,
+            comment,
+            message,
+            ed_public,
+            ed_signature,
+        });
+    };
+
+    // Honest key, R with a torsion component: R = rB + T, S = r + h a.
+    let msg = b"ed25519 R plus torsion".to_vec();
+    let mp = m_prime(&msg);
+    let rt = (EdwardsPoint::mul_base(&r) + t8).compress().to_bytes();
+    let s = r + ed_h(&rt, &a_bytes, &mp) * a;
+    push(
+        "ed-r-plus-torsion",
+        "R = rB + T8 (mixed order), S = r + h a: rejected by the cofactorless equation",
+        msg,
+        a_bytes,
+        rs(&rt, s.as_bytes()),
+    );
+
+    // Mixed-order key A = aB + T: accepted (cofactorless) iff h = 0 mod 8.
+    let at = (a_pt + t8).compress().to_bytes();
+    let mut found_zero = false;
+    let mut found_generic = false;
+    for i in 0u32.. {
+        let msg = format!("ed25519 mixed-order key {i}").into_bytes();
+        let mp = m_prime(&msg);
+        let h = ed_h(&r_bytes, &at, &mp);
+        let sig = rs(&r_bytes, (r + h * a).as_bytes());
+        if h.as_bytes()[0] & 7 == 0 {
+            if !found_zero {
+                push(
+                    "ed-mixed-order-key-h-0-mod-8",
+                    "A = aB + T8 (mixed order, not small order), S = r + h a with h = 0 mod 8: the cofactorless equation holds, so it is ACCEPTED",
+                    msg,
+                    at,
+                    sig,
+                );
+                found_zero = true;
+            }
+        } else if !found_generic {
+            push(
+                "ed-mixed-order-key",
+                "A = aB + T8 (mixed order), S = r + h a with h != 0 mod 8: rejected cofactorless (a cofactored verifier would accept)",
+                msg,
+                at,
+                sig,
+            );
+            found_generic = true;
+        }
+        if found_zero && found_generic {
+            break;
+        }
+    }
+
+    let msg = b"ed25519 small-order key".to_vec();
+    push(
+        "ed-small-order-key-r-small-s-0",
+        "A = R = a point of order 8, S = 0: rejected (small-order A and R)",
+        msg,
+        small,
+        rs(&small, &zero),
+    );
+
+    let msg = b"ed25519 identity key".to_vec();
+    push(
+        "ed-identity-key-r-identity-s-0",
+        "A = R = identity, S = 0: the plain cofactorless equation holds for every message; rejected (small-order A and R)",
+        msg,
+        identity,
+        rs(&identity, &zero),
+    );
+
+    let msg = b"ed25519 identity key honest R".to_vec();
+    push(
+        "ed-identity-key",
+        "A = identity, R = rB, S = r: the plain equation holds for every message; rejected (small-order A)",
+        msg,
+        identity,
+        rs(&r_bytes, r.as_bytes()),
+    );
+
+    let msg = b"ed25519 non-canonical identity key".to_vec();
+    push(
+        "ed-noncanonical-identity-key",
+        "A = identity encoded non-canonically (y = p + 1), R = rB, S = r: rejected",
+        msg,
+        noncanonical_identity,
+        rs(&r_bytes, r.as_bytes()),
+    );
+
+    let msg = b"ed25519 S plus L".to_vec();
+    let mp = m_prime(&msg);
+    let s = r + ed_h(&r_bytes, &a_bytes, &mp) * a;
+    push(
+        "ed-s-plus-l",
+        "honest signature with S replaced by S + L (non-canonical scalar): rejected",
+        msg,
+        a_bytes,
+        rs(&r_bytes, &plus_l(s.as_bytes())),
+    );
+
+    let msg = b"ed25519 non-canonical R".to_vec();
+    let mp = m_prime(&msg);
+    let s = r + ed_h(&r_bytes, &a_bytes, &mp) * a;
+    push(
+        "ed-noncanonical-r",
+        "honest key and S, R replaced by a non-canonical encoding of the identity (y = p + 1): rejected",
+        msg,
+        a_bytes,
+        rs(&noncanonical_identity, s.as_bytes()),
+    );
+
+    let msg = b"ed25519 identity R".to_vec();
+    let mp = m_prime(&msg);
+    let s = ed_h(&identity, &a_bytes, &mp) * a;
+    push(
+        "ed-identity-r",
+        "honest key, R = identity, S = h a: the plain equation holds; rejected (small-order R)",
+        msg,
+        a_bytes,
+        rs(&identity, s.as_bytes()),
+    );
+
+    let msg = b"ed25519 small-order R".to_vec();
+    let mp = m_prime(&msg);
+    let s = ed_h(&small, &a_bytes, &mp) * a;
+    push(
+        "ed-small-order-r",
+        "honest key, R = a point of order 8, S = h a: rejected (a cofactored verifier would accept)",
+        msg,
+        a_bytes,
+        rs(&small, s.as_bytes()),
+    );
+
+    out
 }
 
 pub fn build(existing: Option<&Value>) -> Value {
@@ -252,6 +534,18 @@ pub fn build(existing: Option<&Value>) -> Value {
             comment,
             json!({ "public_key": h(pk), "purpose": h(PURPOSE), "aad": "", "plaintext": "00",
                     "encap_seed": h(&[0u8; ENCAP_SEED_LEN]) }),
+            expect_err(Error::InvalidKey),
+        );
+    }
+    for (name, comment, point) in x25519_low_order_points() {
+        cases.push(
+            &format!("seal/pk-x25519-{name}"),
+            "seal",
+            &format!(
+                "X25519 part of the public key is {comment}: the X25519 shared secret would be all zeros (non-contributory), refused as libsodium does"
+            ),
+            json!({ "public_key": h(&with_x25519_public_part(pk1, &point)), "purpose": h(PURPOSE),
+                    "aad": "", "plaintext": "00", "encap_seed": h(&[0u8; ENCAP_SEED_LEN]) }),
             expect_err(Error::InvalidKey),
         );
     }
@@ -419,6 +713,25 @@ pub fn build(existing: Option<&Value>) -> Value {
         &[sealed.as_slice(), &[0]].concat(),
         Error::OpenFailed,
     );
+    for (name, comment, point) in x25519_low_order_points() {
+        if name != "u0" && name != "order8" {
+            continue;
+        }
+        let m = [0x5cu8; 32];
+        let noncontrib = seal_with_x25519_part(pk1, purpose, aad, b"hello", &m, &point, &[0u8; 32]);
+        open_case(
+            &mut cases,
+            &format!("non-contributory-ct-x25519-{name}"),
+            &format!(
+                "X25519 part of enc is {comment}, all-zero X25519 shared secret; the rest is consistent, so an X-Wing that accepted non-contributory shares would open it: refused"
+            ),
+            seed1,
+            purpose,
+            aad,
+            &noncontrib,
+            Error::OpenFailed,
+        );
+    }
     open_case(
         &mut cases,
         "seed-len-31",
@@ -704,6 +1017,39 @@ pub fn build(existing: Option<&Value>) -> Value {
         &with_suite(&hello, 0x0102),
         Error::InvalidKey,
     );
+
+    // ---- verify: Ed25519 strictness (review F3) -------------------------------------------
+    // Valid ML-DSA-65 half (deterministic ML-DSA over the same M' with sig-key-1's ML-DSA
+    // seed), crafted Ed25519 key and signature. The expected result is exactly what
+    // ed25519-dalek's verify_strict decides (canonical S, no small-order A or R, canonical
+    // R, cofactorless equation); libsodium 1.0.18 to 1.0.22 decides the same.
+    for case in ed25519_edge_cases(PURPOSE) {
+        let det = sign_deterministic(priv1, PURPOSE, &case.message).expect("sign");
+        let sig = [&det[..ml_end], &case.ed_signature[..]].concat();
+        let pk = [&pk1s[..1952], &case.ed_public[..]].concat();
+        let strict_ok = ed25519_dalek::VerifyingKey::from_bytes(&case.ed_public)
+            .ok()
+            .is_some_and(|vk| {
+                let m_prime = pqc::hazmat::message_representative(PURPOSE, &case.message).unwrap();
+                vk.verify_strict(
+                    &m_prime,
+                    &ed25519_dalek::Signature::from_bytes(&case.ed_signature),
+                )
+                .is_ok()
+            });
+        let expected = if strict_ok {
+            json!({ "valid": true })
+        } else {
+            expect_err(Error::VerifyFailed)
+        };
+        cases.push(
+            &format!("verify/{}", case.name),
+            "verify",
+            &format!("Ed25519 strictness: {}", case.comment),
+            json!({ "public_key": h(&pk), "purpose": h(PURPOSE), "message": h(&case.message), "signature": h(&sig) }),
+            expected,
+        );
+    }
 
     // ---- sign: errors (deterministic because they happen before signing) ---------------
     for (name, purpose) in &bad_purposes[..2] {

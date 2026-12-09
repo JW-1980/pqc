@@ -4,6 +4,8 @@
 //! file are kept when their inputs are unchanged and they still verify, so re-running
 //! the generator does not change the file.
 
+#[path = "../tests/support/hpke_oracle.rs"]
+mod hpke_oracle;
 #[path = "../tests/support/vectors_gen.rs"]
 mod vectors_gen;
 

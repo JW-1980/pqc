@@ -8,8 +8,12 @@
 //   noble HKDF-SHA256 and ChaCha20-Poly1305; the X-Wing shared secret is the HPKE
 //   shared secret (X-Wing is used as an HPKE KEM directly).
 // * Composite signature (RFC 10073 MLDSA65-Ed25519-SHA512): M' built here from FD §4.2,
-//   noble ML-DSA-65 with the label as FIPS 204 context, noble Ed25519 in strict RFC 8032
-//   mode (zip215: false). Both halves must verify.
+//   noble ML-DSA-65 with the label as FIPS 204 context, noble Ed25519 with zip215: false
+//   (canonical encodings, small-order A rejected, but the COFACTORED equation and no
+//   small-order-R check). Both halves must verify. Because noble's Ed25519 rule is not the
+//   core's (ed25519-dalek verify_strict, cofactorless, small-order R rejected), the
+//   `verify/ed-*` strictness vectors are compared with a pinned list of the cases where the
+//   two rules differ (NOBLE_COFACTORED_ACCEPTS), not with the core's answer.
 import assert from 'node:assert/strict';
 import { before, describe, test } from 'node:test';
 import { ml_kem768_x25519 as xwing } from '@noble/post-quantum/hybrid.js';
@@ -158,6 +162,19 @@ describe('cross-implementation: X-Wing and HPKE', () => {
   });
 });
 
+/**
+ * Strictness vectors that noble's Ed25519 (zip215: false: cofactored equation, small-order R
+ * allowed) accepts although the core, the WebAssembly package and PHP/libsodium reject
+ * them. This is the oracle's rule, not a defect of the package; it is pinned so that a
+ * change on either side is noticed. (Expected answers: vectors/pqc-v1.json.)
+ */
+const NOBLE_COFACTORED_ACCEPTS = [
+  'verify/ed-r-plus-torsion',
+  'verify/ed-mixed-order-key',
+  'verify/ed-identity-r',
+  'verify/ed-small-order-r',
+];
+
 describe('cross-implementation: composite ML-DSA-65 + Ed25519', () => {
   before(() => pqc.init());
 
@@ -173,11 +190,18 @@ describe('cross-implementation: composite ML-DSA-65 + Ed25519', () => {
     for (const s of vectors.signatures) {
       assert.ok(oracleVerify(hex(s.public_key), hex(s.purpose), hex(s.message), hex(s.signature)), s.id);
     }
+    const noble = new Set<string>();
     for (const c of vectors.cases.filter((x) => x.op === 'verify')) {
       const i = c.inputs;
       const result = oracleVerify(hex(i.public_key!), hex(i.purpose!), hex(i.message!), hex(i.signature!));
+      if (NOBLE_COFACTORED_ACCEPTS.includes(c.id)) {
+        assert.equal(result, true, `${c.id}: noble's cofactored Ed25519 accepts`);
+        noble.add(c.id);
+        continue;
+      }
       assert.equal(result, c.expected.valid === true, `${c.id}: oracle agrees with the expected outcome`);
     }
+    assert.equal(noble.size, NOBLE_COFACTORED_ACCEPTS.length);
   });
 
   test('a signature made by the WebAssembly core verifies in the oracle; tampered ones do not', () => {

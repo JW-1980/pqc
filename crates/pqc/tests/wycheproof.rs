@@ -150,9 +150,10 @@ fn mlkem_768_encaps() {
 fn mlkem_768_encaps_keys_through_pqc_seal() {
     let file = read_json("vectors/third-party/wycheproof/mlkem_768_encaps_test.json");
     let x25519_part = &pqc::kem_public_key(&[7u8; 32]).unwrap()[1184..];
-    let (mut accepted, mut refused) = (0, 0);
+    let (mut accepted, mut refused, mut refused_full_length) = (0, 0, 0);
     for (_, t) in tests(&file) {
-        let xwing_pk = [unhex(&t["ek"]).as_slice(), x25519_part].concat();
+        let ek = unhex(&t["ek"]);
+        let xwing_pk = [ek.as_slice(), x25519_part].concat();
         let result = pqc::seal(&xwing_pk, b"pqc/wycheproof/v1", b"", b"m");
         if is_valid(t) {
             assert!(result.is_ok(), "{}", t["tcId"]);
@@ -160,13 +161,19 @@ fn mlkem_768_encaps_keys_through_pqc_seal() {
         } else {
             assert_eq!(result, Err(pqc::Error::InvalidKey), "{}", t["tcId"]);
             refused += 1;
+            if ek.len() == 1184 {
+                refused_full_length += 1;
+            }
         }
     }
-    println!("mlkem_768_encaps_test via pqc::seal: {accepted} accepted, {refused} refused");
-    assert!(
-        refused >= 112,
-        "the 112 modulus cases must be among the refused keys"
+    println!(
+        "mlkem_768_encaps_test via pqc::seal: {accepted} accepted, {refused} refused \
+         ({refused_full_length} of them 1184 bytes long)"
     );
+    // The file's 132 invalid keys: 20 have a wrong length (refused by the length check of
+    // the X-Wing key) and 112 have the right length (1184 bytes) and can only fail the
+    // FIPS 203 §7.2 modulus check (12 of these are flagged `ModulusOverflow` in the file).
+    assert_eq!((accepted, refused, refused_full_length), (133, 132, 112));
 }
 
 #[test]

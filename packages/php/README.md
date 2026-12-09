@@ -59,7 +59,7 @@ which inputs are checked are those of the Rust core (`vectors/README.md`, *Error
 
 | Operation | Order |
 |---|---|
-| `seal` | purpose → public key length → key content (`InvalidKey`) |
+| `seal` | purpose → public key length → key content: ML-KEM encapsulation-key check, X25519 half not a low-order point (`InvalidKey`) |
 | `verify` | purpose → public key length → shorter than 2 (`Malformed`) → suite ≠ `0x0101` (`UnsupportedSuite`) → length ≠ 3375 (`Malformed`) → anything else `VerifyFailed` |
 | `keyId` | length (`InvalidKey`) |
 
@@ -120,17 +120,19 @@ each seal vector, this package reproduces the Rust core's `sealed` bytes exactly
 
 ## Known difference from the Rust core
 
-**X25519 low-order public keys.** If the X25519 half of a public key is a low-order point,
-the X25519 shared secret is all zeros. ext-sodium refuses that (`sodium_crypto_scalarmult`
-throws), and so does libsodium 1.0.22's own X-Wing (`crypto_kem_xwing_enc`), so this package
-throws `InvalidKey`. The Rust core accepts such keys (functional design §7, "non-contributory
-share"). Honestly generated keys are never affected; only a deliberately crafted public key
-behaves differently.
-
 **Random-generator failure together with an invalid key.** `pqcrypto_compat` draws the
-encapsulation randomness before it checks the key, so if `random_bytes` fails *and* the key
+encapsulation randomness before it checks the key content, so if `random_bytes` fails *and* the key
 content is invalid, this package reports `RandomnessUnavailable` where the core reports
 `InvalidKey`. The length checks still come first.
+
+There is no other known difference. In particular, a public key whose X25519 half is a low-order
+point (all-zero X25519 shared secret) is refused with `InvalidKey` here (ext-sodium throws) and in
+the Rust core (functional design §7), and the Ed25519 rule of `verify` (libsodium's
+`sodium_crypto_sign_verify_detached`) gives the same answers as the core on every edge case of the
+contract vectors (`verify/ed-*`). That last agreement depends on the libsodium version of the host:
+libsodium's unreleased `master` branch uses the cofactored Ed25519 equation and would accept three
+of those cases. `VectorsTest::testEd25519StrictnessMatchesTheCore` fails on such a host and names
+the libsodium version (`docs/security.md`, "Ed25519 rule").
 
 ## Tests
 

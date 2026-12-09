@@ -3,6 +3,8 @@
 
 #[path = "support/common.rs"]
 mod common;
+#[path = "support/hpke_oracle.rs"]
+mod hpke_oracle;
 #[path = "support/vectors_gen.rs"]
 mod vectors_gen;
 

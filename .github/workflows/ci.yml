@@ -1,0 +1,41 @@
+# Runs tools/verify.sh: the Rust core and WebAssembly binding, the TypeScript package and the
+# PHP package. verify.sh exits with 2 ("INCOMPLETE") when a toolchain is missing, so every
+# toolchain it uses is installed here.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust (stable, wasm32 target, MSRV toolchain)
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown
+          rustup default stable
+          rustup toolchain install "$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)" --profile minimal
+
+      - name: Rust tools (versions pinned)
+        run: |
+          cargo install wasm-bindgen-cli --version =0.2.130 --locked
+          cargo install cargo-audit --locked
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: sodium
+          tools: composer
+
+      - name: tools/verify.sh
+        run: tools/verify.sh

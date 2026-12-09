@@ -73,7 +73,7 @@ describe('vectors/pqc-v1.json', () => {
 
   test('schema and size', () => {
     assert.equal(vectors.schema, 'pqc-vectors-v1');
-    assert.equal(vectors.cases.length, 88);
+    assert.equal(vectors.cases.length, 106);
   });
 
   for (const c of vectors.cases) {
