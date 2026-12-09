@@ -26,7 +26,7 @@ commands:
   check-public-key  --public FILE
   key-id            --public FILE
   seal              --public FILE --purpose P [--aad TEXT | --aad-file FILE] [--in FILE] [--out FILE]
-  open              --secret FILE --purpose P [--aad TEXT | --aad-file FILE] [--in FILE] [--out FILE]
+  open              --secret FILE --purpose P [--aad TEXT | --aad-file FILE] [--in FILE] [--out FILE [--force]]
   sign              --secret FILE --purpose P [--in FILE] [--out FILE]
   verify            --public FILE --purpose P --signature FILE [--in FILE]
   help
@@ -39,7 +39,9 @@ Messages, plaintext and aad files are raw bytes. --in and --out default to stand
 and output ('-' means the same). Private keys are never printed: --secret-out is required,
 and the file is created with mode 0600 and must not exist. A private key of 32 bytes is a
 seal key (MLKEM1024-P384), of 96 bytes a signing key (MLDSA87-ECDSA-P384-SHA512).
-key-id prints the key id in hex.
+key-id prints the key id in hex. open --out creates the plaintext file with mode 0600 and
+refuses an existing file; --force (a flag without a value) truncates an existing file and
+sets its mode to 0600 first. On Windows no access control list is set.
 
 exit codes: 0 ok, 1 refused (OpenFailed, VerifyFailed, invalid public key), 2 other errors";
 
@@ -115,7 +117,10 @@ impl Format {
     }
 }
 
-/// Parsed `--name value` options; every option takes a value and may occur once.
+/// Options that are flags: they take no value.
+const FLAGS: &[&str] = &["force"];
+
+/// Parsed `--name value` options and `--flag` flags; each may occur once.
 struct Options {
     pairs: Vec<(String, String)>,
     used: Vec<String>,
@@ -129,13 +134,17 @@ impl Options {
             let Some(name) = arg.strip_prefix("--") else {
                 return Err(Failure::Usage(format!("unexpected argument '{arg}'")));
             };
-            let value = it
-                .next()
-                .ok_or_else(|| Failure::Usage(format!("--{name} needs a value")))?;
+            let value = if FLAGS.contains(&name) {
+                String::new()
+            } else {
+                it.next()
+                    .ok_or_else(|| Failure::Usage(format!("--{name} needs a value")))?
+                    .clone()
+            };
             if pairs.iter().any(|(n, _)| n == name) {
                 return Err(Failure::Usage(format!("--{name} given twice")));
             }
-            pairs.push((name.to_string(), value.clone()));
+            pairs.push((name.to_string(), value));
         }
         Ok(Options {
             pairs,
@@ -149,6 +158,11 @@ impl Options {
             .iter()
             .find(|(n, _)| n == name)
             .map(|(_, v)| v.clone())
+    }
+
+    /// True if the flag `--name` was given.
+    fn flag(&mut self, name: &str) -> bool {
+        self.get(name).is_some()
     }
 
     fn required(&mut self, name: &str) -> Result<String> {
@@ -226,6 +240,40 @@ fn write_secret(path: &str, bytes: &[u8]) -> Result<()> {
     file.write_all(bytes)
         .and_then(|()| file.sync_all())
         .map_err(|e| Failure::Io(format!("cannot write {path}: {e}")))
+}
+
+/// Writes decrypted plaintext (review L5-7): to standard output, or to a file created with
+/// mode 0600 (on Unix) that must not exist yet. With `force`, an existing file is truncated
+/// and its mode set to 0600 before anything is written. On Windows no ACL is set.
+fn write_plaintext(path: Option<&str>, bytes: &[u8], force: bool) -> Result<()> {
+    let p = match path {
+        None | Some("-") => return write_output(None, bytes),
+        Some(p) => p,
+    };
+    let mut options = OpenOptions::new();
+    options.write(true);
+    if force {
+        options.create(true).truncate(true);
+    } else {
+        options.create_new(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(p)
+        .map_err(|e| Failure::Io(format!("cannot create {p}: {e} (use --force to overwrite)")))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| Failure::Io(format!("cannot set the mode of {p}: {e}")))?;
+    }
+    file.write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .map_err(|e| Failure::Io(format!("cannot write {p}: {e}")))
 }
 
 fn read_key(path: &str, format: Format, what: &str) -> Result<Zeroizing<Vec<u8>>> {
@@ -317,11 +365,14 @@ fn open(opts: &mut Options) -> Result<()> {
     let seed = read_key(&opts.required("secret")?, kf, "the private key")?;
     let purpose = opts.required("purpose")?;
     let aad = aad(opts)?;
-    let (input, output) = (opts.get("in"), opts.get("out"));
+    let (input, output, force) = (opts.get("in"), opts.get("out"), opts.flag("force"));
     opts.finish()?;
+    if force && output.as_deref().is_none_or(|o| o == "-") {
+        return Err(Failure::Usage("--force needs --out FILE".into()));
+    }
     let sealed = f.decode(&read_input(input.as_deref())?, "the sealed message")?;
     let plaintext = pqc::open(&seed, purpose.as_bytes(), &aad, &sealed)?;
-    write_output(output.as_deref(), &plaintext)
+    write_plaintext(output.as_deref(), &plaintext, force)
 }
 
 fn sign(opts: &mut Options) -> Result<()> {

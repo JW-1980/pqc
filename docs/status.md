@@ -24,7 +24,7 @@ seen in the session named; everything else is under "Not run".
 | WebAssembly binding | `crates/pqc-wasm` | the core compiled to `wasm32-unknown-unknown` with `wasm-bindgen` 0.2.130 |
 | TypeScript package | `packages/js` (`@jw-1980/pqc`) | typed wrapper around the WebAssembly build; tests include independent oracles on `@noble/post-quantum` 0.8.0 (`ml_kem1024_p384`, ML-DSA-87) and `@noble/curves` 2.5.0 (P-384), test-only |
 | PHP package | `packages/php` (`jw-1980/pqc`) | public operations only (`seal`, `verify`, `keyId`, `checkKemPublicKey`, `checkSigPublicKey`, `kemEncapsulateExport`), installable from the root `composer.json`, independent of the Rust code: ML-KEM-1024 and ML-DSA-87 via `paragonie/pqcrypto_compat`, P-384 and AES-256-GCM via ext-openssl; own HPKE key schedule, combiner, strict DER parser. No libsodium, no native backend |
-| CLI | `crates/pqc-cli` | binary `pqc`: key generation (secrets written with mode 0600, never printed), public-key, check, key-id, seal, open, sign, verify |
+| CLI | `crates/pqc-cli` | binary `pqc`: key generation (secrets written with mode 0600, never printed), public-key, check, key-id, seal, open (`--out` creates the plaintext file with mode 0600 and refuses an existing file unless `--force`; on Windows no ACL is set), sign, verify |
 | Contract vectors | `vectors/pqc-v2.json` (schema `pqc-vectors-v2`) | 226 cases (verify 57, open 42, kem_decapsulate_export 31, seal 24, check_kem_public_key 16, kem_encapsulate_export 16, check_sig_public_key 14, sig_public_key 12, kem_public_key 5, key_id 5, sign 4), generated only by `cargo run -p pqc --example gen-vectors`; `pqc-v1.json` removed |
 | Registry | `registry/suites.json` (schema `pqc-suites-v2`) | built, reserved and retired suites with sizes |
 | Third-party vectors | `vectors/third-party/` | draft-ietf-hpke-pq-05 Appendix A.6; RFC 10073 (`id-MLDSA87-ECDSA-P384-SHA512`); Wycheproof ML-KEM-1024, ML-DSA-87, ECDSA P-384/SHA-384, P-384 ECDH points (provenance and SHA-256 in each README) |
@@ -77,7 +77,7 @@ Rust tests per target (workspace-flags run):
 | `tests/rfc10073.rs` | 6 | RFC 10073 `id-MLDSA87-ECDSA-P384-SHA512`: sizes, public key from private key, signature with context, the RFC's high-S ECDSA half and its low-S form both verify, signing with the RFC key, hedging |
 | `tests/vectors.rs` | 3 | regenerating `pqc-v2.json` reproduces it byte for byte; all 226 cases give their expected result; listed keys and signatures consistent |
 | `tests/wycheproof.rs` | 9 | ML-KEM-1024 (keygen from seed, decaps, encaps, encapsulation keys through `pqc::seal`: 133 accepted, 136 refused with 116 modulus failures), ML-DSA-87 (sign from seed, verify), ECDSA P-384/SHA-384 through the strict DER parser (194 valid, 310 invalid, all as the file says), P-384 ECDH points (771 valid, 18 invalid, 1 acceptable) |
-| `crates/pqc-cli` `tests/cli.rs` | 7 | CLI round trips, 0600 private keys, refusal paths, contract vectors |
+| `crates/pqc-cli` `tests/cli.rs` | 8 | CLI round trips, 0600 private keys and `open --out` plaintext files, refusal paths, contract vectors |
 | doctest | 1 | crate example |
 
 The JavaScript and PHP suites each run every vector of `pqc-v2.json`; the PHP package reproduces

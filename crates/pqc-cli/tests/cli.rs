@@ -223,6 +223,73 @@ fn private_keys_are_0600_and_never_overwritten() {
     );
 }
 
+/// Review L5-7: `open --out` creates the plaintext file with mode 0600, refuses an existing
+/// file, and overwrites only with `--force` (which also narrows the mode to 0600).
+#[cfg(unix)]
+#[test]
+fn open_out_is_0600_and_not_overwritten_without_force() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = dir();
+    let (sk, pk) = (d.join("k"), d.join("p"));
+    ok(
+        &["kem-keygen", "--secret-out", s(&sk), "--public-out", s(&pk)],
+        b"",
+    );
+    let sealed = ok(
+        &["seal", "--public", s(&pk), "--purpose", "t/cli/v1"],
+        b"secret text",
+    );
+    let sealed_file = d.join("m");
+    std::fs::write(&sealed_file, &sealed).unwrap();
+    let out_file = d.join("plain");
+    let open = |extra: &[&str]| {
+        let mut args = vec![
+            "open",
+            "--secret",
+            s(&sk),
+            "--purpose",
+            "t/cli/v1",
+            "--in",
+            s(&sealed_file),
+            "--out",
+            s(&out_file),
+        ];
+        args.extend_from_slice(extra);
+        pqc(&args, b"")
+    };
+    assert_eq!(code(&open(&[])), 0);
+    assert_eq!(std::fs::read(&out_file).unwrap(), b"secret text");
+    let mode = std::fs::metadata(&out_file).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+    // An existing file is refused and left untouched.
+    std::fs::write(&out_file, b"old").unwrap();
+    std::fs::set_permissions(&out_file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let out = open(&[]);
+    assert_eq!(code(&out), 2);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--force"));
+    assert_eq!(std::fs::read(&out_file).unwrap(), b"old");
+    // --force overwrites and narrows the mode to 0600.
+    assert_eq!(code(&open(&["--force"])), 0);
+    assert_eq!(std::fs::read(&out_file).unwrap(), b"secret text");
+    let mode = std::fs::metadata(&out_file).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+    // --force without --out is a usage error.
+    let out = pqc(
+        &[
+            "open",
+            "--secret",
+            s(&sk),
+            "--purpose",
+            "t/cli/v1",
+            "--in",
+            s(&sealed_file),
+            "--force",
+        ],
+        b"",
+    );
+    assert_eq!(code(&out), 2);
+}
+
 #[test]
 fn private_keys_are_never_printed() {
     for cmd in ["kem-keygen", "sig-keygen"] {
