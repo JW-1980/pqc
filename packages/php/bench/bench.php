@@ -1,7 +1,7 @@
 <?php
 
 // Times Pqc::seal and Pqc::verify on this host: php bench/bench.php [iterations]
-// Uses the keys and a signature of vectors/pqc-v1.json when run inside the repository.
+// Uses the keys and a signature of vectors/pqc-v2.json when run inside the repository.
 
 declare(strict_types=1);
 
@@ -10,7 +10,7 @@ require __DIR__ . '/../vendor/autoload.php';
 use Jw1980\Pqc\Pqc;
 
 $iterations = max(1, (int) ($argv[1] ?? 20));
-$vectors = json_decode((string) file_get_contents(__DIR__ . '/../../../vectors/pqc-v1.json'), true, 512, JSON_THROW_ON_ERROR);
+$vectors = json_decode((string) file_get_contents(__DIR__ . '/../../../vectors/pqc-v2.json'), true, 512, JSON_THROW_ON_ERROR);
 $sealKey = hex2bin($vectors['kem_keys'][0]['public_key']);
 $sig = $vectors['signatures'][1];
 [$sigKey, $purpose, $message, $signature] = array_map('hex2bin', [$sig['public_key'], $sig['purpose'], $sig['message'], $sig['signature']]);
@@ -29,12 +29,11 @@ $time = static function (callable $op) use ($iterations): array {
 };
 
 printf(
-    "PHP %s, libsodium %s, opcache.enable_cli=%s, jit=%s, seal backend %s, %d iterations\n",
+    "PHP %s, %s, opcache.enable_cli=%s, jit=%s, %d iterations\n",
     PHP_VERSION,
-    SODIUM_LIBRARY_VERSION,
+    OPENSSL_VERSION_TEXT,
     ini_get('opcache.enable_cli') ?: '0',
     (function_exists('opcache_get_status') && (opcache_get_status(false)['jit']['on'] ?? false)) ? 'on' : 'off',
-    Pqc::sealBackend(),
     $iterations,
 );
 foreach ([

@@ -36,12 +36,14 @@ final class ApiTest extends TestCase
             $class->getMethods(\ReflectionMethod::IS_PUBLIC),
         );
         \sort($methods);
-        self::assertSame(['checkKemPublicKey', 'checkSigPublicKey', 'kemEncapsulateExport', 'keyId', 'seal', 'sealBackend', 'verify'], $methods);
+        self::assertSame(['checkKemPublicKey', 'checkSigPublicKey', 'kemEncapsulateExport', 'keyId', 'seal', 'verify'], $methods);
         self::assertSame('void', (string) $class->getMethod('verify')->getReturnType());
         self::assertTrue((new \ReflectionClass(PqcException::class))->isFinal());
-        foreach (\glob(\dirname(__DIR__) . '/src/{,Internal/,Internal/XWing/}*.php', \GLOB_BRACE) ?: [] as $file) {
+        $files = \glob(\dirname(__DIR__) . '/src/{,Internal/}*.php', \GLOB_BRACE) ?: [];
+        self::assertGreaterThan(8, \count($files));
+        foreach ($files as $file) {
             $source = (string) \file_get_contents($file);
-            foreach (['xwing_decaps', 'mldsa65_sign', 'xwing_keygen', 'seed_keypair', 'encapsulateDerandomized', 'sodium_crypto_sign_detached'] as $forbidden) {
+            foreach (['decaps', 'mldsa87_sign', '_keygen', 'seed_keypair', 'keyGenInternal', 'openssl_sign', 'openssl_pkey_export', 'openssl_decrypt'] as $forbidden) {
                 self::assertStringNotContainsString($forbidden, $source, \basename($file));
             }
         }
@@ -94,35 +96,50 @@ final class ApiTest extends TestCase
     public function testSealKeyLengths(): void
     {
         $pk = self::kemPublicKey();
-        foreach (['', \substr($pk, 0, 1215), $pk . "\x00", \substr($pk, 0, 1184), \str_repeat("\x00", 1984)] as $key) {
+        foreach (['', \substr($pk, 0, 1664), $pk . "\x00", \substr($pk, 0, 1568), \str_repeat("\x00", 2689), \str_repeat("\x00", 1216)] as $key) {
             VectorsTest::assertErrorName('InvalidKey', static fn() => Pqc::seal($key, 'pqc/api/v1', '', 'x'));
         }
     }
 
     /**
-     * An X25519 half that is a low-order point makes the shared X25519 secret all-zero.
-     * ext-sodium (and libsodium 1.0.22's own X-Wing) refuse that, so PHP reports InvalidKey,
-     * as the Rust core does (FD §7 "non-contributory share"; vectors `seal/pk-x25519-*`).
+     * A P-384 part that is not an uncompressed point on the curve is refused with InvalidKey
+     * by seal, kemEncapsulateExport and both checks, as in the Rust core: OpenSSL would accept
+     * the compressed and hybrid forms, so the tag is checked before OpenSSL sees the point.
      */
-    public function testLowOrderX25519HalfIsRefused(): void
+    public function testInvalidP384PartsAreRefused(): void
     {
-        $mlkem = \substr(self::kemPublicKey(), 0, 1184);
-        $lowOrder = [
-            \str_repeat("\x00", 32),                       // u = 0
-            "\x01" . \str_repeat("\x00", 31),              // u = 1
-            Repo::unhex('ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f'), // u = p - 1
+        $kem = self::kemPublicKey();
+        [$sig] = self::signature();
+        $point = \substr($kem, 1568);
+        $p = Repo::unhex('fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff');
+        $bad = [
+            'zero coordinates' => "\x04" . \str_repeat("\x00", 96),
+            'y + 1 (off the curve)' => \substr($point, 0, 96) . \chr(\ord($point[96]) ^ 1),
+            'x = p' => "\x04" . $p . \substr($point, 49),
+            'compressed tag 0x02' => "\x02" . \substr($point, 1),
+            'compressed tag 0x03' => "\x03" . \substr($point, 1),
+            'hybrid tag' => \chr(0x06 | (\ord($point[96]) & 1)) . \substr($point, 1),
+            'tag 0x00' => "\x00" . \substr($point, 1),
         ];
-        foreach ($lowOrder as $x25519) {
-            VectorsTest::assertErrorName('InvalidKey', static fn() => Pqc::seal($mlkem . $x25519, 'pqc/api/v1', '', 'x'));
+        foreach ($bad as $name => $part) {
+            $key = \substr($kem, 0, 1568) . $part;
+            VectorsTest::assertErrorName('InvalidKey', static fn() => Pqc::seal($key, 'pqc/api/v1', '', 'x'));
+            VectorsTest::assertErrorName('InvalidKey', static fn() => Pqc::kemEncapsulateExport($key, 'pqc/api/v1', 32));
+            VectorsTest::assertErrorName('InvalidKey', static fn() => Pqc::checkKemPublicKey($key));
+            VectorsTest::assertErrorName('InvalidKey', static fn() => Pqc::checkSigPublicKey(\substr($sig, 0, 2592) . $part));
+            $this->addToAssertionCount(1);
         }
+        // Control: the original point passes, also in the hybrid-tag-free signature key.
+        Pqc::checkKemPublicKey($kem);
+        Pqc::checkSigPublicKey($sig);
     }
 
     public function testSealPrecedence(): void
     {
         // purpose before key length before key content
         VectorsTest::assertErrorName('InvalidPurpose', static fn() => Pqc::seal('', '', '', 'x'));
-        VectorsTest::assertErrorName('InvalidKey', static fn() => Pqc::seal(\str_repeat("\xff", 1215), 'p', '', 'x'));
-        VectorsTest::assertErrorName('InvalidKey', static fn() => Pqc::seal(\str_repeat("\xff", 1216), 'p', '', 'x'));
+        VectorsTest::assertErrorName('InvalidKey', static fn() => Pqc::seal(\str_repeat("\xff", 1664), 'p', '', 'x'));
+        VectorsTest::assertErrorName('InvalidKey', static fn() => Pqc::seal(\str_repeat("\xff", 1665), 'p', '', 'x'));
     }
 
     public function testVerifyPrecedence(): void
@@ -134,10 +151,13 @@ final class ApiTest extends TestCase
         VectorsTest::assertErrorName('InvalidKey', static fn() => Pqc::verify($pk . 'x', $purpose, $message, $signature));
         VectorsTest::assertErrorName('Malformed', static fn() => Pqc::verify($pk, $purpose, $message, "\x01"));
         VectorsTest::assertErrorName('UnsupportedSuite', static fn() => Pqc::verify($pk, $purpose, $message, "\x00\x01"));
-        VectorsTest::assertErrorName('UnsupportedSuite', static fn() => Pqc::verify($pk, $purpose, $message, $badSuite . 'x'));
-        VectorsTest::assertErrorName('Malformed', static fn() => Pqc::verify($pk, $purpose, $message, "\x01\x01"));
-        VectorsTest::assertErrorName('Malformed', static fn() => Pqc::verify($pk, $purpose, $message, \substr($signature, 0, -1)));
-        VectorsTest::assertErrorName('Malformed', static fn() => Pqc::verify($pk, $purpose, $message, $signature . "\x00"));
+        VectorsTest::assertErrorName('UnsupportedSuite', static fn() => Pqc::verify($pk, $purpose, $message, "\x01\x01" . \substr($signature, 2)));
+        VectorsTest::assertErrorName('UnsupportedSuite', static fn() => Pqc::verify($pk, $purpose, $message, $badSuite . \str_repeat('x', 200)));
+        VectorsTest::assertErrorName('Malformed', static fn() => Pqc::verify($pk, $purpose, $message, "\x01\x03"));
+        VectorsTest::assertErrorName('Malformed', static fn() => Pqc::verify($pk, $purpose, $message, \substr($signature, 0, Pqc::SIG_SIGNATURE_MIN_LENGTH - 1)));
+        VectorsTest::assertErrorName('Malformed', static fn() => Pqc::verify($pk, $purpose, $message, \str_pad($signature, Pqc::SIG_SIGNATURE_MAX_LENGTH + 1, "\x00")));
+        // Within the length range, a shorter or longer DER half is a failed verification.
+        VectorsTest::assertErrorName('VerifyFailed', static fn() => Pqc::verify($pk, $purpose, $message, \substr($signature, 0, -1)));
     }
 
     /** One flipped bit anywhere in the signature, the message or the public key is refused. */
@@ -146,10 +166,10 @@ final class ApiTest extends TestCase
         [$pk, $purpose, $message, $signature] = self::signature();
         Pqc::verify($pk, $purpose, $message, $signature);
         $flip = static fn(string $s, int $i) => \substr_replace($s, \chr(\ord($s[$i]) ^ 0x01), $i, 1);
-        foreach ([2, 3, 1000, 2 + 3309 - 1, 2 + 3309, 3374] as $i) {
+        foreach ([2, 3, 1000, 2 + 4627 - 1, 2 + 4627, 2 + 4627 + 1, 2 + 4627 + 5, \strlen($signature) - 1] as $i) {
             VectorsTest::assertErrorName('VerifyFailed', static fn() => Pqc::verify($pk, $purpose, $message, $flip($signature, $i)));
         }
-        foreach ([0, 1951, 1952, 1983] as $i) {
+        foreach ([0, 2591, 2592, 2600, 2688] as $i) {
             VectorsTest::assertErrorName('VerifyFailed', static fn() => Pqc::verify($flip($pk, $i), $purpose, $message, $signature));
         }
         VectorsTest::assertErrorName('VerifyFailed', static fn() => Pqc::verify($pk, $purpose, $flip($message, 0), $signature));
@@ -176,8 +196,8 @@ final class ApiTest extends TestCase
         $b = Pqc::seal($pk, 'pqc/api/v1', 'aad', 'same plaintext');
         self::assertSame(\strlen($a), \strlen($b));
         self::assertSame(\substr($a, 0, 2), \substr($b, 0, 2));
-        self::assertNotSame(\substr($a, 2, 1088), \substr($b, 2, 1088), 'ML-KEM ciphertexts differ');
-        self::assertNotSame(\substr($a, 1090, 32), \substr($b, 1090, 32), 'X25519 ephemeral keys differ');
-        self::assertNotSame(\substr($a, 1122), \substr($b, 1122), 'AEAD ciphertexts differ');
+        self::assertNotSame(\substr($a, 2, 1568), \substr($b, 2, 1568), 'ML-KEM ciphertexts differ');
+        self::assertNotSame(\substr($a, 1570, 97), \substr($b, 1570, 97), 'P-384 ephemeral points differ');
+        self::assertNotSame(\substr($a, 1667), \substr($b, 1667), 'AEAD ciphertexts differ');
     }
 }

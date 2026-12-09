@@ -122,12 +122,12 @@ fi
 section "PHP package (packages/php)"
 if ! have php || ! have composer; then
     skip "PHP package" "php/composer not found"
-elif ! php -r 'exit(extension_loaded("sodium") ? 0 : 1);'; then
-    skip "PHP package" "ext-sodium not loaded"
+elif ! php -r 'exit(extension_loaded("openssl") ? 0 : 1);'; then
+    skip "PHP package" "ext-openssl not loaded"
 else
     run composer --working-dir=packages/php install --prefer-source --no-interaction
     (cd packages/php && run vendor/bin/pint --test && run vendor/bin/phpunit)
-    echo "note: PHPUnit skips BackendTest::testNativeBackendAgainstRust unless PHP >= 8.6 is built against libsodium >= 1.0.22"
+    echo "note: the PHP package's ML-KEM-1024 and ML-DSA-87 are paragonie/pqcrypto_compat (pure PHP, unaudited; docs/security.md)"
 fi
 echo "note: phpstan is not run by this script (it could not be installed in the development environment; see docs/status.md)"
 

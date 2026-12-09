@@ -19,7 +19,7 @@
         </testsuite>
         <testsuite name="api">
             <file>tests/ApiTest.php</file>
-            <file>tests/BackendTest.php</file>
+            <file>tests/HpkePqTest.php</file>
         </testsuite>
         <testsuite name="wycheproof">
             <file>tests/WycheproofTest.php</file>

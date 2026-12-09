@@ -5,37 +5,42 @@ declare(strict_types=1);
 namespace Jw1980\Pqc\Internal;
 
 /**
- * RFC 9180 base mode, sender side, single shot, for exactly one suite:
- * KEM 0x647a (X-Wing), KDF 0x0001 (HKDF-SHA256), AEAD 0x0003 (ChaCha20-Poly1305).
+ * RFC 9180 base mode, sender side, single shot, for exactly two suites:
+ * KEM 0x0051 (MLKEM1024-P384), KDF 0x0002 (HKDF-SHA384), AEAD 0x0002 (AES-256-GCM) for
+ * sealing (suite 0x0002), and the same KEM and KDF with the export-only AEAD 0xffff for the
+ * exporter (suite 0x0004, RFC 9180 §5.3, §7.3).
  *
  * Only what `SealBase` needs (RFC 9180 §5.1, §5.2, §6.1): the key schedule for mode_base
  * with the default empty psk and psk_id, and one AEAD seal with sequence number 0, whose
- * nonce is therefore base_nonce itself; and, for suite 0x0003, the exporter of the
- * export-only suite (AEAD 0xffff, RFC 9180 §5.3, §7.3). No other mode, no reusable context.
+ * nonce is therefore base_nonce itself. No other mode, no reusable context.
  *
- * Why this is written here and not taken from a library: `paragonie/hpke` 0.8.0 supports
- * this suite but requires ext-gmp and two ECC libraries that shared hosting cannot be
- * assumed to have (see README.md). The bytes are checked against the Rust core: the PHP
- * tests reproduce the `sealed` output of every seal vector in vectors/pqc-v1.json.
+ * Written here rather than taken from a library: `paragonie/hpke` does not have the KEM
+ * MLKEM1024-P384, and it needs ext-gmp, which shared hosting cannot be assumed to have. The
+ * bytes are checked against draft-ietf-hpke-pq-05 Appendix A.6 (key, base nonce, all ten
+ * ciphertexts, all five exports) and against every seal and export vector of
+ * vectors/pqc-v2.json.
  *
  * @internal
  */
 final class Hpke
 {
     /** "HPKE" || I2OSP(kem_id, 2) || I2OSP(kdf_id, 2) || I2OSP(aead_id, 2). */
-    private const SUITE_ID = "HPKE\x64\x7a\x00\x01\x00\x03";
-    /** The same with the export-only AEAD id 0xffff (suite 0x0003). */
-    private const EXPORT_SUITE_ID = "HPKE\x64\x7a\x00\x01\xff\xff";
-    private const HASH_LENGTH = 32;
+    public const SEAL_SUITE_ID = "HPKE\x00\x51\x00\x02\x00\x02";
+    /** The same with the export-only AEAD id 0xffff (suite 0x0004). */
+    public const EXPORT_SUITE_ID = "HPKE\x00\x51\x00\x02\xff\xff";
+    private const HASH = 'sha384';
+    /** Nh of HKDF-SHA384. */
+    private const HASH_LENGTH = 48;
     private const VERSION = 'HPKE-v1';
     private const MODE_BASE = "\x00";
     private const KEY_LENGTH = 32;
     private const NONCE_LENGTH = 12;
+    private const TAG_LENGTH = 16;
 
     private function __construct() {}
 
     /**
-     * Key and base nonce for mode_base (RFC 9180 §5.1 KeySchedule).
+     * Key and base nonce for mode_base (RFC 9180 §5.1 KeySchedule) of the seal suite.
      *
      * `secret = LabeledExtract(shared_secret, "secret", psk = "")` is followed by
      * `LabeledExpand(secret, label, context, L)`. HKDF-Extract followed by HKDF-Expand is
@@ -44,27 +49,11 @@ final class Hpke
      *
      * @return array{0: string, 1: string} key (32 bytes), base nonce (12 bytes)
      */
-    public static function keySchedule(string $sharedSecret, string $info): array
+    public static function keySchedule(string $sharedSecret, string $info, string $suite = self::SEAL_SUITE_ID): array
     {
-        $pskIdHash = self::labeledExtract('', 'psk_id_hash', '');
-        $infoHash = self::labeledExtract('', 'info_hash', $info);
-        $context = self::MODE_BASE . $pskIdHash . $infoHash;
-        $labeledSecretIkm = self::VERSION . self::SUITE_ID . 'secret';
-
-        $key = \hash_hkdf(
-            'sha256',
-            $labeledSecretIkm,
-            self::KEY_LENGTH,
-            self::labeledInfo('key', $context, self::KEY_LENGTH),
-            $sharedSecret,
-        );
-        $nonce = \hash_hkdf(
-            'sha256',
-            $labeledSecretIkm,
-            self::NONCE_LENGTH,
-            self::labeledInfo('base_nonce', $context, self::NONCE_LENGTH),
-            $sharedSecret,
-        );
+        $context = self::context($info, $suite);
+        $key = self::secretExpand($sharedSecret, 'key', $context, self::KEY_LENGTH, $suite);
+        $nonce = self::secretExpand($sharedSecret, 'base_nonce', $context, self::NONCE_LENGTH, $suite);
 
         return [$key, $nonce];
     }
@@ -76,52 +65,68 @@ final class Hpke
     {
         [$key, $nonce] = self::keySchedule($sharedSecret, $info);
         try {
-            return \sodium_crypto_aead_chacha20poly1305_ietf_encrypt($plaintext, $aad, $nonce, $key);
+            $tag = '';
+            $ciphertext = \openssl_encrypt($plaintext, 'aes-256-gcm', $key, \OPENSSL_RAW_DATA, $nonce, $tag, $aad, self::TAG_LENGTH);
+            if ($ciphertext === false || \strlen($tag) !== self::TAG_LENGTH) {
+                while (\openssl_error_string() !== false) {
+                }
+                throw new \RuntimeException('AES-256-GCM encryption failed');
+            }
+
+            return $ciphertext . $tag;
         } finally {
-            \sodium_memzero($key);
+            Wipe::all($key);
         }
     }
 
     /**
      * RFC 9180 §5.3 `Context.Export(exporterContext, length)` of the base-mode context with
-     * AEAD 0xffff: exporter_secret = LabeledExpand(secret, "exp", key_schedule_context, 32),
+     * AEAD 0xffff: exporter_secret = LabeledExpand(secret, "exp", key_schedule_context, 48),
      * then LabeledExpand(exporter_secret, "sec", exporterContext, length), length <= 64.
+     * `$suite` is the HPKE suite_id; only the tests pass another one (A.6 with AEAD 0x0002).
      */
-    public static function exportWithSharedSecret(string $sharedSecret, string $info, string $exporterContext, int $length): string
-    {
-        $suite = self::EXPORT_SUITE_ID;
-        $pskIdHash = \hash_hmac('sha256', self::VERSION . $suite . 'psk_id_hash', '', true);
-        $infoHash = \hash_hmac('sha256', self::VERSION . $suite . 'info_hash' . $info, '', true);
-        $context = self::MODE_BASE . $pskIdHash . $infoHash;
-        $exporterSecret = \hash_hkdf(
-            'sha256',
-            self::VERSION . $suite . 'secret',
-            self::HASH_LENGTH,
-            \pack('n', self::HASH_LENGTH) . self::VERSION . $suite . 'exp' . $context,
-            $sharedSecret,
-        );
+    public static function exportWithSharedSecret(
+        string $sharedSecret,
+        string $info,
+        string $exporterContext,
+        int $length,
+        string $suite = self::EXPORT_SUITE_ID,
+    ): string {
+        $context = self::context($info, $suite);
+        $exporterSecret = self::secretExpand($sharedSecret, 'exp', $context, self::HASH_LENGTH, $suite);
         // HKDF-Expand only (the PRK is exporter_secret): T(i) = HMAC(PRK, T(i-1) || info || i).
         $expandInfo = \pack('n', $length) . self::VERSION . $suite . 'sec' . $exporterContext;
         $out = '';
         $block = '';
         for ($i = 1; \strlen($out) < $length; ++$i) {
-            $block = \hash_hmac('sha256', $block . $expandInfo . \chr($i), $exporterSecret, true);
+            $block = \hash_hmac(self::HASH, $block . $expandInfo . \chr($i), $exporterSecret, true);
             $out .= $block;
         }
-        \sodium_memzero($exporterSecret);
+        Wipe::all($exporterSecret, $block);
+        $secret = \substr($out, 0, $length);
+        Wipe::all($out);
 
-        return \substr($out, 0, $length);
+        return $secret;
     }
 
-    /** RFC 9180 §4 LabeledExtract with HKDF-SHA256; an empty salt is HMAC with an empty key. */
-    private static function labeledExtract(string $salt, string $label, string $ikm): string
+    /** key_schedule_context = mode || LabeledExtract("", "psk_id_hash", "") || LabeledExtract("", "info_hash", info). */
+    private static function context(string $info, string $suite): string
     {
-        return \hash_hmac('sha256', self::VERSION . self::SUITE_ID . $label . $ikm, $salt, true);
+        $pskIdHash = \hash_hmac(self::HASH, self::VERSION . $suite . 'psk_id_hash', '', true);
+        $infoHash = \hash_hmac(self::HASH, self::VERSION . $suite . 'info_hash' . $info, '', true);
+
+        return self::MODE_BASE . $pskIdHash . $infoHash;
     }
 
-    /** RFC 9180 §4 LabeledExpand info: I2OSP(L, 2) || "HPKE-v1" || suite_id || label || info. */
-    private static function labeledInfo(string $label, string $info, int $length): string
+    /** LabeledExpand(LabeledExtract(shared_secret, "secret", ""), label, context, L). */
+    private static function secretExpand(string $sharedSecret, string $label, string $context, int $length, string $suite): string
     {
-        return \pack('n', $length) . self::VERSION . self::SUITE_ID . $label . $info;
+        return \hash_hkdf(
+            self::HASH,
+            self::VERSION . $suite . 'secret',
+            $length,
+            \pack('n', $length) . self::VERSION . $suite . $label . $context,
+            $sharedSecret,
+        );
     }
 }

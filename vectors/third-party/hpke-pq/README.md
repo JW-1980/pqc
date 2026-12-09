@@ -3,9 +3,12 @@
 `hpke-pq-05-a6.json` is Appendix A.6, "MLKEM1024-P384, HKDF-SHA384, AES-256-GCM",
 of draft-ietf-hpke-pq-05 (R. Barnes, D. Connolly, 6 July 2026): mode 0 (base),
 `kem_id` 81 = `0x0051` (MLKEM1024-P384), `kdf_id` 2 (HKDF-SHA384), `aead_id` 2
-(AES-256-GCM). This is exactly the ciphersuite of the seal suite `0x0002`, and its
-exports are those of the export suite `0x0004` (same KEM and KDF; the exporter does not
-depend on the AEAD, RFC 9180 §5.3) (`docs/functional-design.md` §4.1, §4.4, D12).
+(AES-256-GCM). This is exactly the ciphersuite of the seal suite `0x0002`
+(`docs/functional-design.md` §4.1, D12). Its exports use the same KEM, KDF and exporter
+algorithm as the export suite `0x0004` (§4.4), but not the same bytes: the HPKE `suite_id`
+in every labeled KDF call contains the AEAD id (RFC 9180 §5.1), `0x0002` here and `0xffff`
+in suite `0x0004`. The exports therefore check the exporter code with the AEAD id as a
+parameter; suite `0x0004` itself is checked by the export vectors of `vectors/pqc-v2.json`.
 
 | | |
 |---|---|

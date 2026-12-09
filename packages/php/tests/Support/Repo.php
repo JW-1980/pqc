@@ -32,7 +32,7 @@ final class Repo
     {
         static $vectors = null;
 
-        return $vectors ??= self::json('vectors/pqc-v1.json');
+        return $vectors ??= self::json('vectors/pqc-v2.json');
     }
 
     public static function unhex(string $hex): string

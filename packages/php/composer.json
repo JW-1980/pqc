@@ -1,14 +1,14 @@
 {
     "name": "jw-1980/pqc",
-    "description": "Public operations of the pqc library for PHP: seal to an X-Wing public key (HPKE suite 0x0001) and verify RFC 10073 composite ML-DSA-65 + Ed25519 signatures (suite 0x0101). No private-key operations.",
+    "description": "Public operations of the pqc library for PHP, security level 5: seal to an MLKEM1024-P384 public key (HPKE suite 0x0002) and verify RFC 10073 composite ML-DSA-87 + ECDSA P-384 signatures (suite 0x0103). No private-key operations. The post-quantum halves are unaudited pure PHP (paragonie/pqcrypto_compat).",
     "type": "library",
     "license": "MIT",
-    "keywords": ["post-quantum", "hpke", "x-wing", "ml-kem", "ml-dsa", "ed25519", "composite-signatures"],
+    "keywords": ["post-quantum", "hpke", "ml-kem", "ml-dsa", "p-384", "ecdsa", "composite-signatures"],
     "require": {
         "php": "^8.3",
         "php-64bit": "*",
         "ext-hash": "*",
-        "ext-sodium": "*",
+        "ext-openssl": "*",
         "paragonie/pqcrypto_compat": "0.4.0"
     },
     "require-dev": {

@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "87df0c73b7a64a700ffb11a9e438b667",
+    "content-hash": "0b534a7977ba00e3283158edaaaedd07",
     "packages": [
         {
             "name": "paragonie/pqcrypto_compat",
@@ -1964,7 +1964,7 @@
         "php": "^8.3",
         "php-64bit": "*",
         "ext-hash": "*",
-        "ext-sodium": "*"
+        "ext-openssl": "*"
     },
     "platform-dev": {},
     "plugin-api-version": "2.6.0"

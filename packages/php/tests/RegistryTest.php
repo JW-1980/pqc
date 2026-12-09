@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Jw1980\Pqc\Tests;
 
+use Jw1980\Pqc\Internal\EcdsaP384;
+use Jw1980\Pqc\Internal\Hpke;
+use Jw1980\Pqc\Internal\MlKem1024P384;
 use Jw1980\Pqc\Internal\Sealer;
 use Jw1980\Pqc\Pqc;
 use Jw1980\Pqc\Tests\Support\Repo;
@@ -23,17 +26,32 @@ final class RegistryTest extends TestCase
         self::fail("suite $id missing from the registry");
     }
 
+    public function testRegistrySchemaAndRetiredSuites(): void
+    {
+        $registry = Repo::json('registry/suites.json');
+        self::assertSame('pqc-suites-v2', $registry['schema']);
+        $retired = [];
+        foreach ($registry['suites'] as $suite) {
+            if ($suite['status'] === 'retired') {
+                $retired[] = (int) \hexdec(\substr($suite['id'], 2));
+            }
+        }
+        \sort($retired);
+        self::assertSame(Pqc::RETIRED_SUITE_IDS, $retired);
+    }
+
     public function testSealSuite(): void
     {
-        $suite = self::suite('0x0001');
+        $suite = self::suite('0x0002');
         self::assertSame('built', $suite['status']);
         self::assertSame(Pqc::SEAL_SUITE_ID, \hexdec(\substr($suite['id'], 2)));
-        self::assertSame("\x00\x01", Sealer::SUITE_ID);
-        self::assertSame('0x647a', $suite['components']['hpke_kem']['id']);
-        self::assertSame('0x0001', $suite['components']['hpke_kdf']['id']);
-        self::assertSame('0x0003', $suite['components']['hpke_aead']['id']);
+        self::assertSame("\x00\x02", Sealer::SUITE_ID);
+        self::assertSame('0x0051', $suite['components']['hpke_kem']['id']);
+        self::assertSame('0x0002', $suite['components']['hpke_kdf']['id']);
+        self::assertSame('0x0002', $suite['components']['hpke_aead']['id']);
+        self::assertSame("HPKE\x00\x51\x00\x02\x00\x02", Hpke::SEAL_SUITE_ID);
         self::assertSame(Pqc::SEAL_PUBLIC_KEY_LENGTH, $suite['sizes']['public_key']);
-        self::assertSame(Sealer::ENC_LENGTH, $suite['sizes']['enc']);
+        self::assertSame(MlKem1024P384::ENC_LENGTH, $suite['sizes']['enc']);
         self::assertSame(Pqc::SEAL_OVERHEAD, $suite['sizes']['overhead']);
 
         $publicKey = Repo::unhex(Repo::vectors()['kem_keys'][0]['public_key']);
@@ -44,10 +62,11 @@ final class RegistryTest extends TestCase
 
     public function testExportSuite(): void
     {
-        $suite = self::suite('0x0003');
+        $suite = self::suite('0x0004');
         self::assertSame('built', $suite['status']);
         self::assertSame(Pqc::EXPORT_SUITE_ID, \hexdec(\substr($suite['id'], 2)));
-        self::assertSame("\x00\x03", Sealer::EXPORT_SUITE_ID);
+        self::assertSame("\x00\x04", Sealer::EXPORT_SUITE_ID);
+        self::assertSame("HPKE\x00\x51\x00\x02\xff\xff", Hpke::EXPORT_SUITE_ID);
         self::assertSame('0xffff', $suite['components']['hpke_aead']['id']);
         self::assertSame(Pqc::EXPORT_ENCAPSULATION_LENGTH, $suite['sizes']['encapsulation']);
         self::assertSame(Pqc::EXPORT_MIN_LENGTH, $suite['sizes']['secret_min']);
@@ -56,15 +75,18 @@ final class RegistryTest extends TestCase
 
     public function testSignatureSuite(): void
     {
-        $suite = self::suite('0x0101');
+        $suite = self::suite('0x0103');
         self::assertSame('built', $suite['status']);
         self::assertSame(Pqc::SIG_SUITE_ID, \hexdec(\substr($suite['id'], 2)));
         self::assertSame(Pqc::SIG_PUBLIC_KEY_LENGTH, $suite['sizes']['public_key']);
-        self::assertSame(Pqc::SIG_SIGNATURE_LENGTH, $suite['sizes']['signature']);
-        self::assertSame(1952, $suite['sizes']['public_key_mldsa65']);
-        self::assertSame(3309, $suite['sizes']['signature_mldsa65']);
+        self::assertSame(Pqc::SIG_SIGNATURE_MIN_LENGTH, $suite['sizes']['signature_min']);
+        self::assertSame(Pqc::SIG_SIGNATURE_MAX_LENGTH, $suite['sizes']['signature_max']);
+        self::assertSame(2592, $suite['sizes']['public_key_mldsa87']);
+        self::assertSame(4627, $suite['sizes']['signature_mldsa87']);
+        self::assertSame(EcdsaP384::SIGNATURE_MIN_LENGTH, $suite['sizes']['signature_ecdsa_min']);
+        self::assertSame(EcdsaP384::SIGNATURE_MAX_LENGTH, $suite['sizes']['signature_ecdsa_max']);
         self::assertSame('CompositeAlgorithmSignatures2025', $suite['components']['prefix']);
-        self::assertSame('COMPSIG-MLDSA65-Ed25519-SHA512', $suite['components']['label']);
+        self::assertSame('COMPSIG-MLDSA87-ECDSA-P384-SHA512', $suite['components']['label']);
         self::assertSame(Pqc::KEY_ID_LENGTH, Repo::json('registry/suites.json')['key_id']['length']);
     }
 
@@ -90,7 +112,7 @@ final class RegistryTest extends TestCase
         $purpose = Repo::unhex($vectors['signatures'][0]['purpose']);
         $message = Repo::unhex($vectors['signatures'][0]['message']);
         foreach (Repo::json('registry/suites.json')['suites'] as $suite) {
-            if ($suite['id'] === '0x0101') {
+            if ($suite['id'] === '0x0103') {
                 continue;
             }
             $id = \pack('n', \hexdec(\substr($suite['id'], 2)));

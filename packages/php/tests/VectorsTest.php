@@ -7,14 +7,13 @@ namespace Jw1980\Pqc\Tests;
 use Jw1980\Pqc\Internal\Sealer;
 use Jw1980\Pqc\Pqc;
 use Jw1980\Pqc\PqcException;
-use Jw1980\Pqc\Tests\Support\FixedSeedKem;
 use Jw1980\Pqc\Tests\Support\Interop;
 use Jw1980\Pqc\Tests\Support\Repo;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The contract vectors vectors/pqc-v1.json, for every operation this package has:
+ * The contract vectors vectors/pqc-v2.json, for every operation this package has:
  * verify, key_id, seal, the public-key checks and kem_encapsulate_export (open, sign,
  * kem_decapsulate_export and the key derivations are private-key operations
  * that this package deliberately does not have).
@@ -84,7 +83,8 @@ final class VectorsTest extends TestCase
 
     /**
      * With the vector's `encap_seed`, the shipped Sealer reproduces the core's encapsulation
-     * and secret byte for byte (X-Wing, the RFC 9180 exporter with AEAD 0xffff, the frame).
+     * and secret byte for byte (MLKEM1024-P384, the RFC 9180 exporter with AEAD 0xffff, the
+     * frame).
      *
      * @param array<string, mixed> $case
      */
@@ -95,7 +95,7 @@ final class VectorsTest extends TestCase
         $publicKey = Repo::unhex($in['public_key']);
         $purpose = Repo::unhex($in['purpose']);
         $length = (int) $in['length'];
-        $fixed = new FixedSeedKem(Repo::unhex($in['encap_seed']));
+        $fixed = self::fixed(Repo::unhex($in['encap_seed']));
         if (isset($case['expected']['error'])) {
             self::assertErrorName($case['expected']['error'], static fn() => Pqc::kemEncapsulateExport($publicKey, $purpose, $length));
             self::assertErrorName($case['expected']['error'], static fn() => Sealer::encapsulateExport($fixed, $publicKey, $purpose, $length));
@@ -123,7 +123,7 @@ final class VectorsTest extends TestCase
     public function testEveryCaseIsAccountedFor(): void
     {
         $vectors = Repo::vectors();
-        self::assertSame('pqc-vectors-v1', $vectors['schema']);
+        self::assertSame('pqc-vectors-v2', $vectors['schema']);
         $counts = [];
         foreach ($vectors['cases'] as $case) {
             $counts[$case['op']] = ($counts[$case['op']] ?? 0) + 1;
@@ -131,10 +131,11 @@ final class VectorsTest extends TestCase
         foreach (\array_keys($counts) as $op) {
             self::assertContains($op, [...self::APPLICABLE, ...self::NOT_APPLICABLE], "unknown op $op");
         }
-        self::assertSame(169, \array_sum($counts));
-        self::assertSame(38, $counts['verify']);
-        self::assertSame(3, $counts['key_id']);
-        self::assertSame(21, $counts['seal']);
+        self::assertSame(226, \array_sum($counts));
+        self::assertSame(57, $counts['verify']);
+        self::assertSame(5, $counts['key_id']);
+        self::assertSame(24, $counts['seal']);
+        self::assertSame(['0x0001', '0x0003', '0x0101'], $vectors['retired_suites']);
     }
 
     /** @param array<string, mixed> $case */
@@ -166,7 +167,7 @@ final class VectorsTest extends TestCase
 
     /**
      * Success cases: with the vector's `encap_seed`, the shipped Sealer reproduces the Rust
-     * core's `sealed` bytes exactly (X-Wing encapsulation, RFC 9180 key schedule, AEAD, the
+     * core's `sealed` bytes exactly (MLKEM1024-P384 encapsulation, RFC 9180 key schedule, AEAD, the
      * HPKE aad layout and the framing). Error cases: Pqc::seal gives the expected error.
      *
      * @param array<string, mixed> $case
@@ -183,12 +184,12 @@ final class VectorsTest extends TestCase
             // The deterministic path checks in the same order.
             self::assertErrorName(
                 $case['expected']['error'],
-                static fn() => Sealer::seal(new FixedSeedKem($in['encap_seed']), $in['public_key'], $in['purpose'], $in['aad'], $in['plaintext']),
+                static fn() => Sealer::seal(self::fixed($in['encap_seed']), $in['public_key'], $in['purpose'], $in['aad'], $in['plaintext']),
             );
 
             return;
         }
-        $sealed = Sealer::seal(new FixedSeedKem($in['encap_seed']), $in['public_key'], $in['purpose'], $in['aad'], $in['plaintext']);
+        $sealed = Sealer::seal(self::fixed($in['encap_seed']), $in['public_key'], $in['purpose'], $in['aad'], $in['plaintext']);
         self::assertSame($case['expected']['output'], \bin2hex($sealed), 'byte-exact against the Rust core');
 
         $random = Pqc::seal($in['public_key'], $in['purpose'], $in['aad'], $in['plaintext']);
@@ -226,39 +227,15 @@ final class VectorsTest extends TestCase
     }
 
     /**
-     * Ed25519 strictness (functional design §7, docs/security.md "Ed25519 rule"): the
-     * `verify/ed-*` cases pin the accept/reject answer of libsodium's
-     * `sodium_crypto_sign_verify_detached` to that of the Rust core (ed25519-dalek
-     * `verify_strict`). If a libsodium upgrade on the host changes the rule (libsodium's
-     * unreleased master branch uses the cofactored equation, which accepts
-     * `ed-r-plus-torsion`, `ed-mixed-order-key` and `ed-small-order-r`), this test and
-     * testVerify fail and name the libsodium version.
+     * The strictness cases of the ECDSA half and the P-384 key (`verify/ecdsa-*`,
+     * `verify/pk-p384-*`): PHP's own DER parser plus OpenSSL give exactly the core's answer
+     * (also checked case by case in testVerify; this test pins how many there are).
      */
-    public function testEd25519StrictnessMatchesTheCore(): void
+    public function testEcdsaAndP384StrictnessCasesArePresent(): void
     {
-        $seen = 0;
-        $accepted = [];
-        foreach (self::verifyCases() as $id => [$case]) {
-            if (!\str_starts_with($id, 'verify/ed-')) {
-                continue;
-            }
-            ++$seen;
-            $in = \array_map(Repo::unhex(...), $case['inputs']);
-            try {
-                Pqc::verify($in['public_key'], $in['purpose'], $in['message'], $in['signature']);
-                $got = 'valid';
-                $accepted[] = $id;
-            } catch (PqcException $e) {
-                $got = $e->errorName();
-            }
-            self::assertSame(
-                $case['expected']['error'] ?? 'valid',
-                $got,
-                "$id with libsodium " . \SODIUM_LIBRARY_VERSION . ': Ed25519 rule differs from the Rust core',
-            );
-        }
-        self::assertSame(11, $seen);
-        self::assertSame(['verify/ed-mixed-order-key-h-0-mod-8'], $accepted);
+        $ids = \array_keys(\iterator_to_array(self::verifyCases()));
+        self::assertCount(16, \array_filter($ids, static fn($id) => \str_starts_with($id, 'verify/ecdsa-')));
+        self::assertCount(8, \array_filter($ids, static fn($id) => \str_starts_with($id, 'verify/pk-p384-')));
     }
 
     /** @param array<string, mixed> $signature */
@@ -267,7 +244,8 @@ final class VectorsTest extends TestCase
     {
         $in = \array_map(Repo::unhex(...), \array_diff_key($signature, ['id' => true]));
         Pqc::verify($in['public_key'], $in['purpose'], $in['message'], $in['signature']);
-        self::assertSame(Pqc::SIG_SIGNATURE_LENGTH, \strlen($in['signature']));
+        self::assertGreaterThanOrEqual(Pqc::SIG_SIGNATURE_MIN_LENGTH, \strlen($in['signature']));
+        self::assertLessThanOrEqual(Pqc::SIG_SIGNATURE_MAX_LENGTH, \strlen($in['signature']));
         // The public key belongs to one of sig_keys, and the same signature fails for
         // another message.
         self::assertContains($signature['public_key'], \array_column(Repo::vectors()['sig_keys'], 'public_key'));
@@ -280,6 +258,14 @@ final class VectorsTest extends TestCase
         foreach ([...$vectors['kem_keys'], ...$vectors['sig_keys']] as $key) {
             self::assertSame($key['key_id'], \bin2hex(Pqc::keyId(Repo::unhex($key['public_key']))), $key['id']);
         }
+    }
+
+    /** TEST ONLY: the vector's 80 bytes of encapsulation randomness as the randomness source. */
+    public static function fixed(string $encapSeed): callable
+    {
+        self::assertSame(80, \strlen($encapSeed));
+
+        return static fn(): string => $encapSeed;
     }
 
     public static function assertErrorName(string $expected, callable $call): void
