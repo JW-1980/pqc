@@ -1,0 +1,25 @@
+{
+    "name": "jw-1980/pqc",
+    "description": "Public operations of the pqc library for PHP, security level 5: seal to an MLKEM1024-P384 public key (HPKE suite 0x0002), establish a shared secret (suite 0x0004), check public keys, and verify RFC 10073 composite ML-DSA-87 + ECDSA P-384 signatures (suite 0x0103). No private-key operations. The post-quantum halves are unaudited pure PHP (paragonie/pqcrypto_compat). Root manifest for installation from the Git repository; development happens in packages/php.",
+    "type": "library",
+    "license": "MIT",
+    "homepage": "https://github.com/JW-1980/pqc",
+    "keywords": ["post-quantum", "hpke", "ml-kem", "ml-dsa", "p-384", "ecdsa", "composite-signatures"],
+    "require": {
+        "php": "^8.3",
+        "php-64bit": "*",
+        "ext-hash": "*",
+        "ext-openssl": "*",
+        "paragonie/pqcrypto_compat": "0.4.0",
+        "paragonie/sodium_compat": "2.6.3"
+    },
+    "autoload": {
+        "psr-4": {
+            "Jw1980\\Pqc\\": "packages/php/src/"
+        }
+    },
+    "config": {
+        "sort-packages": true,
+        "allow-plugins": false
+    }
+}

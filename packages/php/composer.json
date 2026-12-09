@@ -1,0 +1,37 @@
+{
+    "name": "jw-1980/pqc",
+    "description": "Public operations of the pqc library for PHP, security level 5: seal to an MLKEM1024-P384 public key (HPKE suite 0x0002) and verify RFC 10073 composite ML-DSA-87 + ECDSA P-384 signatures (suite 0x0103). No private-key operations. The post-quantum halves are unaudited pure PHP (paragonie/pqcrypto_compat).",
+    "type": "library",
+    "license": "MIT",
+    "keywords": ["post-quantum", "hpke", "ml-kem", "ml-dsa", "p-384", "ecdsa", "composite-signatures"],
+    "require": {
+        "php": "^8.3",
+        "php-64bit": "*",
+        "ext-hash": "*",
+        "ext-openssl": "*",
+        "paragonie/pqcrypto_compat": "0.4.0",
+        "paragonie/sodium_compat": "2.6.3"
+    },
+    "require-dev": {
+        "laravel/pint": "1.32.3",
+        "phpunit/phpunit": "12.5.48"
+    },
+    "autoload": {
+        "psr-4": {
+            "Jw1980\\Pqc\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Jw1980\\Pqc\\Tests\\": "tests/"
+        }
+    },
+    "config": {
+        "sort-packages": true,
+        "preferred-install": "source",
+        "allow-plugins": false
+    },
+    "scripts": {
+        "test": "phpunit"
+    }
+}

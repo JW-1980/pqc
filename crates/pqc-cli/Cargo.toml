@@ -1,0 +1,25 @@
+[package]
+name = "pqc-cli"
+version = "0.1.0"
+description = "Command-line tool for the pqc core: key generation, seal/open, sign/verify, key ids, public-key checks"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "pqc"
+path = "src/main.rs"
+
+# No argument-parsing framework: the command set is small and fixed, and every extra crate
+# is supply-chain surface in a tool that handles private keys.
+[dependencies]
+pqc = { path = "../pqc" }
+base64 = { version = "=0.22.1", default-features = false, features = ["std"] }
+hex = { version = "=0.4.3", default-features = false, features = ["std"] }
+zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
+
+[dev-dependencies]
+pqc = { path = "../pqc" }
+serde_json = "1"

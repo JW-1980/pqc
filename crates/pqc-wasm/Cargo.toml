@@ -1,0 +1,21 @@
+[package]
+name = "pqc-wasm"
+version = "0.1.0"
+description = "WebAssembly binding (wasm-bindgen) of the pqc core: seal/open, sign/verify, key ids"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+# Exact pins (FD §7). `wasm-bindgen` must equal the version of the `wasm-bindgen` CLI
+# that generates the JavaScript glue; packages/js/scripts/build.mjs checks this.
+# No `hazmat` feature: deterministic seal and signing are not exported (FD §3).
+[dependencies]
+pqc = { path = "../pqc" }
+wasm-bindgen = { version = "=0.2.130", default-features = false, features = ["std"] }
+js-sys = { version = "=0.3.107", default-features = false }
+zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/autoload.php"
+         colors="true"
+         cacheDirectory=".phpunit.cache"
+         executionOrder="default"
+         failOnRisky="true"
+         failOnWarning="true"
+         failOnDeprecation="true"
+         failOnNotice="true"
+         beStrictAboutOutputDuringTests="true"
+         displayDetailsOnTestsThatTriggerWarnings="true"
+         displayDetailsOnSkippedTests="true">
+    <testsuites>
+        <testsuite name="vectors">
+            <file>tests/VectorsTest.php</file>
+            <file>tests/RegistryTest.php</file>
+        </testsuite>
+        <testsuite name="api">
+            <file>tests/ApiTest.php</file>
+            <file>tests/HpkePqTest.php</file>
+            <file>tests/RuntimeTest.php</file>
+        </testsuite>
+        <testsuite name="wycheproof">
+            <file>tests/WycheproofTest.php</file>
+        </testsuite>
+        <testsuite name="interop">
+            <file>tests/InteropTest.php</file>
+        </testsuite>
+    </testsuites>
+    <source>
+        <include>
+            <directory>src</directory>
+        </include>
+    </source>
+</phpunit>
