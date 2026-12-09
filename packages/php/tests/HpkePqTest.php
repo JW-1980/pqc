@@ -7,6 +7,7 @@ namespace Jw1980\Pqc\Tests;
 use Jw1980\Pqc\Internal\Hpke;
 use Jw1980\Pqc\Internal\MlKem1024P384;
 use Jw1980\Pqc\Tests\Support\Repo;
+use Jw1980\Pqc\Tests\Support\Seeded;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -32,7 +33,7 @@ final class HpkePqTest extends TestCase
     {
         $v = self::a6();
         $ikmE = Repo::unhex($v['ikmE']);
-        [$enc, $sharedSecret] = MlKem1024P384::encapsulate(Repo::unhex($v['pkRm']), static fn(): string => $ikmE);
+        [$enc, $sharedSecret] = Seeded::run($ikmE, static fn() => MlKem1024P384::encapsulate(Repo::unhex($v['pkRm'])));
         self::assertSame($v['enc'], \bin2hex($enc));
         self::assertSame($v['shared_secret'], \bin2hex($sharedSecret));
     }
@@ -42,13 +43,13 @@ final class HpkePqTest extends TestCase
         $v = self::a6();
         $ikmE = Repo::unhex($v['ikmE']);
         $pk = Repo::unhex($v['pkRm']);
-        [, $reference] = MlKem1024P384::encapsulate($pk, static fn(): string => $ikmE);
+        [, $reference] = Seeded::run($ikmE, static fn() => MlKem1024P384::encapsulate($pk));
         // Another ML-KEM m, another P-384 scalar, another recipient key: other secrets.
         $otherM = "\x01" . \substr($ikmE, 1);
         $otherScalar = \substr($ikmE, 0, 79) . \chr(\ord($ikmE[79]) ^ 1);
         $otherKey = Repo::unhex(Repo::vectors()['kem_keys'][0]['public_key']);
         foreach ([[$pk, $otherM], [$pk, $otherScalar], [$otherKey, $ikmE]] as [$key, $seed]) {
-            [, $secret] = MlKem1024P384::encapsulate($key, static fn(): string => $seed);
+            [, $secret] = Seeded::run($seed, static fn() => MlKem1024P384::encapsulate($key));
             self::assertNotSame($reference, $secret);
         }
     }

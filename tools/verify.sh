@@ -126,8 +126,26 @@ elif ! php -r 'exit(extension_loaded("openssl") ? 0 : 1);'; then
     skip "PHP package" "ext-openssl not loaded"
 else
     run composer --working-dir=packages/php install --prefer-source --no-interaction
-    (cd packages/php && run vendor/bin/pint --test && run vendor/bin/phpunit)
+    # --fail-on-skipped: the interop tests need the helper built above and must not be skipped.
+    (cd packages/php && run vendor/bin/pint --test && run vendor/bin/phpunit --fail-on-skipped)
+    php -r 'echo "PHP ", PHP_VERSION, ", ", OPENSSL_VERSION_TEXT, ", ext-sodium ", extension_loaded("sodium") ? "loaded" : "NOT loaded", PHP_EOL;'
     echo "note: the PHP package's ML-KEM-1024 and ML-DSA-87 are paragonie/pqcrypto_compat (pure PHP, unaudited; docs/security.md)"
+    # Review L5-1/L5-2: the package must also work without ext-sodium and on other PHP and
+    # OpenSSL versions. RuntimeTest covers the no-sodium wipe path by simulation in every run;
+    # a real run without the extension needs another PHP. With PQC_PHP_DOCKER_IMAGES set (for
+    # example "php:8.3-cli php:8.4-cli php:8.5-cli") the suite also runs in each official image,
+    # with and without ext-sodium (the CI job "php" does the same).
+    if [ -n "${PQC_PHP_DOCKER_IMAGES:-}" ]; then
+        for image in $PQC_PHP_DOCKER_IMAGES; do
+            for sodium in with without; do
+                section "PHP package in $image, $sodium ext-sodium"
+                run docker run --rm -v "$ROOT":/repo -w /repo/packages/php -e SODIUM="$sodium" "$image" \
+                    sh -ec "$(cat "$ROOT/tools/php-in-docker.sh")"
+            done
+        done
+    else
+        echo "note: PQC_PHP_DOCKER_IMAGES not set: no run on another PHP or without ext-sodium here (CI job \"php\" runs PHP 8.3/8.4/8.5 x with/without ext-sodium)"
+    fi
 fi
 echo "note: phpstan is not run by this script (it could not be installed in the development environment; see docs/status.md)"
 

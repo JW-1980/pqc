@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Jw1980\Pqc;
 
-use Exception;
 use Jw1980\Pqc\Internal\EcdsaP384;
+use Jw1980\Pqc\Internal\Environment;
 use Jw1980\Pqc\Internal\PublicKeyCheck;
 use Jw1980\Pqc\Internal\Purpose;
 use Jw1980\Pqc\Internal\Sealer;
@@ -65,9 +65,15 @@ final class Pqc
      *
      * @throws PqcException InvalidPurpose, InvalidKey or RandomnessUnavailable
      */
-    public static function seal(string $publicKey, string $purpose, string $aad, string $plaintext): string
-    {
-        return Sealer::seal(Sealer::osRandomness(), $publicKey, $purpose, $aad, $plaintext);
+    public static function seal(
+        string $publicKey,
+        string $purpose,
+        #[\SensitiveParameter]
+        string $aad,
+        #[\SensitiveParameter]
+        string $plaintext,
+    ): string {
+        return Sealer::seal($publicKey, $purpose, $aad, $plaintext);
     }
 
     /**
@@ -77,8 +83,14 @@ final class Pqc
      *
      * @throws PqcException InvalidPurpose, InvalidKey, Malformed, UnsupportedSuite or VerifyFailed
      */
-    public static function verify(string $publicKey, string $purpose, string $message, string $signature): void
-    {
+    public static function verify(
+        string $publicKey,
+        string $purpose,
+        #[\SensitiveParameter]
+        string $message,
+        string $signature,
+    ): void {
+        Environment::require();
         // Check order as in the Rust core (crates/pqc/src/sig.rs).
         $ctxLength = Purpose::check($purpose);
         if (\strlen($publicKey) !== self::SIG_PUBLIC_KEY_LENGTH) {
@@ -136,6 +148,7 @@ final class Pqc
      */
     public static function checkKemPublicKey(string $publicKey): void
     {
+        Environment::require();
         PublicKeyCheck::kem($publicKey);
     }
 
@@ -147,6 +160,7 @@ final class Pqc
      */
     public static function checkSigPublicKey(string $publicKey): void
     {
+        Environment::require();
         PublicKeyCheck::sig($publicKey);
     }
 
@@ -161,7 +175,7 @@ final class Pqc
      */
     public static function kemEncapsulateExport(string $publicKey, string $purpose, int $length): array
     {
-        return Sealer::encapsulateExport(Sealer::osRandomness(), $publicKey, $purpose, $length);
+        return Sealer::encapsulateExport($publicKey, $purpose, $length);
     }
 
     /** Pure ML-DSA-87 (FIPS 204 Algorithm 3) with the composite label as context. */
@@ -169,9 +183,11 @@ final class Pqc
     {
         try {
             return Compat::mldsa87_verify($publicKey, $signature, $message, self::COMPOSITE_LABEL);
-        } catch (Exception) {
+        } catch (\Throwable) {
             // A signature that does not decode (for example malformed hints) is invalid
-            // (RFC 10073 §3.3 step 2), as in the core.
+            // (RFC 10073 §3.3 step 2), as in the core. \Throwable, not Exception: an \Error
+            // from the pure-PHP verifier on hostile input must not escape as anything but
+            // VerifyFailed (review L5-12).
             return false;
         }
     }

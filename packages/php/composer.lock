@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "0b534a7977ba00e3283158edaaaedd07",
+    "content-hash": "54496cae256ca2f7d4141ebbeff97318",
     "packages": [
         {
             "name": "paragonie/pqcrypto_compat",

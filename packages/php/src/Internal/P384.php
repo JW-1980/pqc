@@ -82,7 +82,8 @@ final class P384
     /** ECDH: the 48-byte x-coordinate of private * peer (SEC 1 §3.3.1, cofactor 1). */
     public static function ecdh(OpenSSLAsymmetricKey $private, OpenSSLAsymmetricKey $peer): string
     {
-        $shared = \openssl_pkey_derive($peer, $private, self::SCALAR_LENGTH);
+        // No $key_length argument: PHP 8.5 deprecates it; the length is checked below.
+        $shared = \openssl_pkey_derive($peer, $private);
         if ($shared === false || \strlen($shared) !== self::SCALAR_LENGTH) {
             self::clearErrors();
             throw new \RuntimeException('OpenSSL P-384 ECDH failed');

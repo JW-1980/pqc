@@ -9,6 +9,7 @@ use Jw1980\Pqc\Pqc;
 use Jw1980\Pqc\PqcError;
 use Jw1980\Pqc\PqcException;
 use Jw1980\Pqc\Tests\Support\Repo;
+use Jw1980\Pqc\Tests\Support\Seeded;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -53,7 +54,7 @@ final class ApiTest extends TestCase
     public function testErrorNamesAreStable(): void
     {
         self::assertSame(
-            ['InvalidPurpose', 'InvalidKey', 'UnsupportedSuite', 'Malformed', 'VerifyFailed', 'RandomnessUnavailable', 'InvalidLength'],
+            ['InvalidPurpose', 'InvalidKey', 'UnsupportedSuite', 'Malformed', 'VerifyFailed', 'RandomnessUnavailable', 'InvalidLength', 'EnvironmentUnsupported'],
             \array_map(static fn(PqcError $e) => $e->value, PqcError::cases()),
         );
         $e = new PqcException(PqcError::VerifyFailed);
@@ -177,16 +178,87 @@ final class ApiTest extends TestCase
         VectorsTest::assertErrorName('VerifyFailed', static fn() => Pqc::verify($pk, $flip($purpose, 0), $message, $signature));
     }
 
-    public function testErrorMessagesContainNoInputBytes(): void
+    /**
+     * Neither the message nor the stack trace of an exception carries the message, plaintext
+     * or aad, also with `zend.exception_ignore_args = 0` (PHP's default without a production
+     * php.ini, for example in the official Docker images): those parameters are
+     * #[\SensitiveParameter] in every frame.
+     */
+    public function testErrorMessagesAndTracesContainNoInputBytes(): void
     {
-        [$pk, $purpose, $message, $signature] = self::signature();
+        $previous = (string) \ini_get('zend.exception_ignore_args');
+        \ini_set('zend.exception_ignore_args', '0');
         try {
-            Pqc::verify($pk, $purpose, 'secret-message', $signature);
-            self::fail('verified');
-        } catch (PqcException $e) {
-            self::assertSame('signature verification failed', $e->getMessage());
-            self::assertStringNotContainsString('secret-message', (string) $e);
+            [$pk, $purpose, , $signature] = self::signature();
+            try {
+                Pqc::verify($pk, $purpose, 'secret-message', $signature);
+                self::fail('verified');
+            } catch (PqcException $e) {
+                self::assertSame('signature verification failed', $e->getMessage());
+                self::assertStringContainsString('SensitiveParameterValue', (string) $e, 'arguments are in the trace');
+                self::assertStringNotContainsString('secret-message', (string) $e);
+            }
+            $badKey = \substr_replace(self::kemPublicKey(), "\x02", 1568, 1);
+            try {
+                Pqc::seal($badKey, 'pqc/api/v1', 'secret-aad', 'secret-plaintext');
+                self::fail('sealed');
+            } catch (PqcException $e) {
+                self::assertSame('InvalidKey', $e->errorName());
+                self::assertStringNotContainsString('secret-aad', (string) $e);
+                self::assertStringNotContainsString('secret-plaintext', (string) $e);
+            }
+        } finally {
+            \ini_set('zend.exception_ignore_args', $previous);
         }
+    }
+
+    /**
+     * Review L5-4: no public method of the package accepts a randomness source (or any other
+     * callable), so deterministic sealing is not part of any API. Fails on the old
+     * `Sealer::seal(callable $randomness, ...)`.
+     */
+    public function testNoPublicMethodAcceptsARandomnessSource(): void
+    {
+        $files = \glob(\dirname(__DIR__) . '/src/{,Internal/}*.php', \GLOB_BRACE) ?: [];
+        self::assertGreaterThan(8, \count($files));
+        foreach ($files as $file) {
+            $relative = \substr($file, \strlen(\dirname(__DIR__) . '/src/'), -4);
+            $class = 'Jw1980\\Pqc\\' . \str_replace('/', '\\', $relative);
+            $reflection = new \ReflectionClass($class);
+            foreach ($reflection->getMethods(\ReflectionMethod::IS_PUBLIC) as $method) {
+                foreach ($method->getParameters() as $parameter) {
+                    $type = (string) $parameter->getType();
+                    self::assertDoesNotMatchRegularExpression('/callable|Closure/i', $type, "$class::{$method->getName()}");
+                    self::assertStringNotContainsStringIgnoringCase('random', $parameter->getName(), "$class::{$method->getName()}");
+                }
+            }
+        }
+    }
+
+    /**
+     * A draw whose P-384 part is not a scalar in [1, n-1] is discarded and the next draw is
+     * used (probability below 2^-189 in production, forced here).
+     */
+    public function testOutOfRangeScalarDrawIsRetried(): void
+    {
+        $case = null;
+        foreach (Repo::vectors()['cases'] as $c) {
+            if ($c['op'] === 'seal' && !isset($c['expected']['error'])) {
+                $case = $c;
+                break;
+            }
+        }
+        self::assertNotNull($case);
+        $in = \array_map(Repo::unhex(...), $case['inputs']);
+        $draws = [\substr($in['encap_seed'], 0, 32) . \str_repeat("\x00", 48), \substr($in['encap_seed'], 0, 32) . \str_repeat("\xff", 48), $in['encap_seed']];
+        $sealed = Seeded::withSource(
+            static function () use (&$draws): string {
+                return (string) \array_shift($draws);
+            },
+            static fn() => Pqc::seal($in['public_key'], $in['purpose'], $in['aad'], $in['plaintext']),
+        );
+        self::assertSame([], $draws, 'three draws used');
+        self::assertSame($case['expected']['output'], \bin2hex($sealed));
     }
 
     /** FD §7: a fresh encapsulation per message; two seals of the same input differ. */

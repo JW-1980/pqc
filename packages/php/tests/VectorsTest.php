@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Jw1980\Pqc\Tests;
 
-use Jw1980\Pqc\Internal\Sealer;
 use Jw1980\Pqc\Pqc;
 use Jw1980\Pqc\PqcException;
 use Jw1980\Pqc\Tests\Support\Interop;
 use Jw1980\Pqc\Tests\Support\Repo;
+use Jw1980\Pqc\Tests\Support\Seeded;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -95,14 +95,14 @@ final class VectorsTest extends TestCase
         $publicKey = Repo::unhex($in['public_key']);
         $purpose = Repo::unhex($in['purpose']);
         $length = (int) $in['length'];
-        $fixed = self::fixed(Repo::unhex($in['encap_seed']));
+        $seed = Repo::unhex($in['encap_seed']);
         if (isset($case['expected']['error'])) {
             self::assertErrorName($case['expected']['error'], static fn() => Pqc::kemEncapsulateExport($publicKey, $purpose, $length));
-            self::assertErrorName($case['expected']['error'], static fn() => Sealer::encapsulateExport($fixed, $publicKey, $purpose, $length));
+            self::assertErrorName($case['expected']['error'], static fn() => Seeded::run($seed, static fn() => Pqc::kemEncapsulateExport($publicKey, $purpose, $length)));
 
             return;
         }
-        $got = Sealer::encapsulateExport($fixed, $publicKey, $purpose, $length);
+        $got = Seeded::run($seed, static fn() => Pqc::kemEncapsulateExport($publicKey, $purpose, $length));
         self::assertSame($case['expected']['output']['encapsulation'], \bin2hex($got['encapsulation']));
         self::assertSame($case['expected']['output']['secret'], \bin2hex($got['secret']));
         $random = Pqc::kemEncapsulateExport($publicKey, $purpose, $length);
@@ -184,12 +184,12 @@ final class VectorsTest extends TestCase
             // The deterministic path checks in the same order.
             self::assertErrorName(
                 $case['expected']['error'],
-                static fn() => Sealer::seal(self::fixed($in['encap_seed']), $in['public_key'], $in['purpose'], $in['aad'], $in['plaintext']),
+                static fn() => Seeded::run($in['encap_seed'], static fn() => Pqc::seal($in['public_key'], $in['purpose'], $in['aad'], $in['plaintext'])),
             );
 
             return;
         }
-        $sealed = Sealer::seal(self::fixed($in['encap_seed']), $in['public_key'], $in['purpose'], $in['aad'], $in['plaintext']);
+        $sealed = Seeded::run($in['encap_seed'], static fn() => Pqc::seal($in['public_key'], $in['purpose'], $in['aad'], $in['plaintext']));
         self::assertSame($case['expected']['output'], \bin2hex($sealed), 'byte-exact against the Rust core');
 
         $random = Pqc::seal($in['public_key'], $in['purpose'], $in['aad'], $in['plaintext']);
@@ -258,14 +258,6 @@ final class VectorsTest extends TestCase
         foreach ([...$vectors['kem_keys'], ...$vectors['sig_keys']] as $key) {
             self::assertSame($key['key_id'], \bin2hex(Pqc::keyId(Repo::unhex($key['public_key']))), $key['id']);
         }
-    }
-
-    /** TEST ONLY: the vector's 80 bytes of encapsulation randomness as the randomness source. */
-    public static function fixed(string $encapSeed): callable
-    {
-        self::assertSame(80, \strlen($encapSeed));
-
-        return static fn(): string => $encapSeed;
     }
 
     public static function assertErrorName(string $expected, callable $call): void

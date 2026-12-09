@@ -8,6 +8,7 @@ use Jw1980\Pqc\PqcError;
 use Jw1980\Pqc\PqcException;
 use ParagonIE\PQCrypto\Exception\MLKemInternalException;
 use ParagonIE\PQCrypto\MLKem1024;
+use Random\RandomException;
 
 /**
  * Encapsulation of the hybrid KEM MLKEM1024-P384 (HPKE KEM id 0x0051), sender side only:
@@ -24,6 +25,16 @@ use ParagonIE\PQCrypto\MLKem1024;
  * (`ikmE`), which the tests reproduce. ML-KEM-1024 is paragonie/pqcrypto_compat 0.4.0 (pure
  * PHP, not audited: see README.md); P-384 is OpenSSL.
  *
+ * The randomness always comes from the operating system's generator (`random_bytes`). There is
+ * deliberately no parameter through which a caller could pass a fixed or reused source
+ * (review L5-4): deterministic encapsulation is reachable only by writing the private static
+ * `$testRandomness` through scope binding, which only `tests/Support/Seeded.php` does.
+ *
+ * Ephemeral secrets handled in PHP here (review L5-3): the 80 bytes of randomness, the
+ * ML-KEM message m, the P-384 scalar (and the OpenSSL key object built from it), ss_PQ, ss_T
+ * and the combined shared secret. The PHP strings are wiped with {@see Wipe} on a best-effort
+ * basis; copies inside pqcrypto_compat and OpenSSL are outside this package's control.
+ *
  * @internal
  */
 final class MlKem1024P384
@@ -34,19 +45,27 @@ final class MlKem1024P384
     public const MLKEM_EK_LENGTH = 1568;
     private const LABEL = 'MLKEM1024-P384';
 
+    /**
+     * TEST ONLY: a replacement for the operating system's generator, returning 80 bytes per
+     * draw. Never set by production code; tests set it through scope binding
+     * (`tests/Support/Seeded.php`) and reset it in a `finally`.
+     */
+    private static ?\Closure $testRandomness = null;
+
     private function __construct() {}
 
     /**
-     * @param callable(): string $randomness returns 80 bytes; called again (at most 4 times in
-     *                                       all) if the P-384 part is not a scalar in [1, n-1],
-     *                                       which happens with probability below 2^-189
+     * Draws 80 bytes of randomness (again, at most 4 draws in all, if the P-384 part is not a
+     * scalar in [1, n-1], which happens with probability below 2^-189).
      *
      * @return array{0: string, 1: string} enc (1665 bytes), shared secret (32 bytes)
      *
-     * @throws PqcException InvalidKey (the caller checks the key first, so not expected)
+     * @throws PqcException InvalidKey (the caller checks the key first, so not expected) or
+     *                      RandomnessUnavailable
      */
-    public static function encapsulate(string $publicKey, callable $randomness): array
+    public static function encapsulate(string $publicKey): array
     {
+        $randomness = self::$testRandomness ?? self::osRandomness(...);
         $ekPq = \substr($publicKey, 0, self::MLKEM_EK_LENGTH);
         $ekT = \substr($publicKey, self::MLKEM_EK_LENGTH);
         $peer = P384::publicKey($ekT);
@@ -83,5 +102,15 @@ final class MlKem1024P384
         Wipe::all($ssPq, $ssT);
 
         return [$pq['ciphertext'] . $ctT, $sharedSecret];
+    }
+
+    /** 80 bytes from the operating system's generator. */
+    private static function osRandomness(): string
+    {
+        try {
+            return \random_bytes(self::RANDOMNESS_LENGTH);
+        } catch (RandomException $e) {
+            throw new PqcException(PqcError::RandomnessUnavailable, $e);
+        }
     }
 }

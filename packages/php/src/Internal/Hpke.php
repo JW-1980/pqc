@@ -49,7 +49,7 @@ final class Hpke
      *
      * @return array{0: string, 1: string} key (32 bytes), base nonce (12 bytes)
      */
-    public static function keySchedule(string $sharedSecret, string $info, string $suite = self::SEAL_SUITE_ID): array
+    public static function keySchedule(#[\SensitiveParameter] string $sharedSecret, string $info, string $suite = self::SEAL_SUITE_ID): array
     {
         $context = self::context($info, $suite);
         $key = self::secretExpand($sharedSecret, 'key', $context, self::KEY_LENGTH, $suite);
@@ -61,8 +61,15 @@ final class Hpke
     /**
      * Single-shot seal (RFC 9180 §6.1) after the encapsulation: the ciphertext with its tag.
      */
-    public static function sealWithSharedSecret(string $sharedSecret, string $info, string $aad, string $plaintext): string
-    {
+    public static function sealWithSharedSecret(
+        #[\SensitiveParameter]
+        string $sharedSecret,
+        string $info,
+        #[\SensitiveParameter]
+        string $aad,
+        #[\SensitiveParameter]
+        string $plaintext,
+    ): string {
         [$key, $nonce] = self::keySchedule($sharedSecret, $info);
         try {
             $tag = '';
@@ -86,6 +93,7 @@ final class Hpke
      * `$suite` is the HPKE suite_id; only the tests pass another one (A.6 with AEAD 0x0002).
      */
     public static function exportWithSharedSecret(
+        #[\SensitiveParameter]
         string $sharedSecret,
         string $info,
         string $exporterContext,
@@ -119,7 +127,7 @@ final class Hpke
     }
 
     /** LabeledExpand(LabeledExtract(shared_secret, "secret", ""), label, context, L). */
-    private static function secretExpand(string $sharedSecret, string $label, string $context, int $length, string $suite): string
+    private static function secretExpand(#[\SensitiveParameter] string $sharedSecret, string $label, string $context, int $length, string $suite): string
     {
         return \hash_hkdf(
             self::HASH,
