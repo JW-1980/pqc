@@ -10,9 +10,19 @@
       "status": "built",
       "components": {
         "hpke_mode": "base",
-        "hpke_kem": { "name": "X-Wing", "id": "0x647a", "spec": "draft-connolly-cfrg-xwing-kem-11" },
-        "hpke_kdf": { "name": "HKDF-SHA256", "id": "0x0001" },
-        "hpke_aead": { "name": "ChaCha20-Poly1305", "id": "0x0003" },
+        "hpke_kem": {
+          "name": "X-Wing",
+          "id": "0x647a",
+          "spec": "draft-connolly-cfrg-xwing-kem-11"
+        },
+        "hpke_kdf": {
+          "name": "HKDF-SHA256",
+          "id": "0x0001"
+        },
+        "hpke_aead": {
+          "name": "ChaCha20-Poly1305",
+          "id": "0x0003"
+        },
         "hpke_info": "purpose",
         "hpke_aad": "suite_id (2) || len(purpose) (1) || purpose || aad"
       },
@@ -29,8 +39,50 @@
     {
       "id": "0x0002",
       "operation": "seal",
-      "name": "reserved: level-5 encryption",
-      "status": "reserved"
+      "name": "reserved: level-5 encryption, MLKEM1024-P384",
+      "status": "reserved",
+      "components": {
+        "hpke_kem": {
+          "name": "MLKEM1024-P384",
+          "id": "0x0051",
+          "spec": "draft-ietf-hpke-pq-05 (KEM id); draft-irtf-cfrg-concrete-hybrid-kems-04 (construction)"
+        },
+        "note": "Not built. KDF, AEAD and sizes are fixed when the suite is built; not available in libsodium or PHP ext-sodium (FD §13 Q1)."
+      }
+    },
+    {
+      "id": "0x0003",
+      "operation": "export",
+      "name": "HPKE base exporter, X-Wing / HKDF-SHA256 / export-only",
+      "status": "built",
+      "components": {
+        "hpke_mode": "base",
+        "hpke_kem": {
+          "name": "X-Wing",
+          "id": "0x647a",
+          "spec": "draft-connolly-cfrg-xwing-kem-11"
+        },
+        "hpke_kdf": {
+          "name": "HKDF-SHA256",
+          "id": "0x0001"
+        },
+        "hpke_aead": {
+          "name": "export-only",
+          "id": "0xffff",
+          "spec": "RFC 9180 §7.3"
+        },
+        "hpke_info": "purpose",
+        "exporter_context": "suite_id (2) || len(purpose) (1) || purpose",
+        "exporter": "RFC 9180 §5.3 Context.Export, single shot (§6.2)"
+      },
+      "sizes": {
+        "private_key": 32,
+        "public_key": 1216,
+        "enc": 1120,
+        "encapsulation": 1122,
+        "secret_min": 16,
+        "secret_max": 64
+      }
     },
     {
       "id": "0x0101",
@@ -70,9 +122,20 @@
     {
       "id": "0x0103",
       "operation": "sign",
-      "name": "reserved: level-5 signature",
-      "status": "reserved"
+      "name": "reserved: level-5 signature, composite ML-DSA-87 + ECDSA P-384, SHA-512",
+      "status": "reserved",
+      "components": {
+        "spec": "RFC 10073",
+        "algorithm": "id-MLDSA87-ECDSA-P384-SHA512",
+        "oid": "1.3.6.1.5.5.7.6.49",
+        "label": "COMPSIG-MLDSA87-ECDSA-P384-SHA512",
+        "note": "Not built. OID as encoded in the RFC 10073 test-vector certificate for this algorithm (vectors/third-party/rfc10073). ECDSA signatures are DER-encoded, so the signature length varies."
+      }
     }
   ],
-  "key_id": { "hash": "SHA-256", "input": "raw public key bytes", "length": 32 }
+  "key_id": {
+    "hash": "SHA-256",
+    "input": "raw public key bytes",
+    "length": 32
+  }
 }

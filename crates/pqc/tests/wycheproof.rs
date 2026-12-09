@@ -144,7 +144,7 @@ fn mlkem_768_encaps() {
     count.check(&file, "mlkem_768_encaps_test");
 }
 
-/// The same encapsulation keys through `pqc::seal`, inside an X-Wing public key whose
+/// The same encapsulation keys through `pqc::seal` (and `pqc::check_kem_public_key`), inside an X-Wing public key whose
 /// X25519 part is a valid point: invalid ML-KEM keys must be refused with `InvalidKey`.
 #[test]
 fn mlkem_768_encaps_keys_through_pqc_seal() {
@@ -155,6 +155,13 @@ fn mlkem_768_encaps_keys_through_pqc_seal() {
         let ek = unhex(&t["ek"]);
         let xwing_pk = [ek.as_slice(), x25519_part].concat();
         let result = pqc::seal(&xwing_pk, b"pqc/wycheproof/v1", b"", b"m");
+        // The validation-only check gives exactly seal's answer (FD §3, G4).
+        assert_eq!(
+            pqc::check_kem_public_key(&xwing_pk),
+            result.as_ref().map(|_| ()).map_err(|e| *e),
+            "{}",
+            t["tcId"]
+        );
         if is_valid(t) {
             assert!(result.is_ok(), "{}", t["tcId"]);
             accepted += 1;

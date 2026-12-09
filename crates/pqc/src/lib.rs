@@ -51,6 +51,7 @@
 #![deny(missing_docs)]
 
 mod error;
+mod export;
 mod kem;
 mod purpose;
 mod secret;
@@ -61,9 +62,10 @@ pub mod suites;
 pub mod hazmat;
 
 pub use error::Error;
-pub use kem::{kem_generate, kem_public_key, open, seal};
+pub use export::{kem_decapsulate_export, kem_encapsulate_export};
+pub use kem::{check_kem_public_key, kem_generate, kem_public_key, open, seal};
 pub use secret::{KemSeed, Secret, SigPrivateKey};
-pub use sig::{sig_generate, sig_public_key, sign, verify};
+pub use sig::{check_sig_public_key, sig_generate, sig_public_key, sign, verify};
 
 use sha2::{Digest, Sha256};
 

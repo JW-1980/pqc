@@ -48,6 +48,34 @@ function run(c: VectorCase): void {
       }
       assert.equal(e.valid, true);
       return pqc.verify(x('public_key'), x('purpose'), x('message'), x('signature'));
+    case 'check_kem_public_key':
+      if (e.error) return expectError(() => pqc.checkKemPublicKey(x('public_key')), e.error);
+      assert.equal(e.valid, true);
+      return pqc.checkKemPublicKey(x('public_key'));
+    case 'check_sig_public_key':
+      if (e.error) return expectError(() => pqc.checkSigPublicKey(x('public_key')), e.error);
+      assert.equal(e.valid, true);
+      return pqc.checkSigPublicKey(x('public_key'));
+    case 'kem_decapsulate_export': {
+      const len = Number(i.length);
+      const call = () => pqc.kemDecapsulateExport(x('seed'), x('purpose'), x('encapsulation'), len);
+      if (e.error) return expectError(call, e.error);
+      return assert.equal(toHex(call()), e.output);
+    }
+    case 'kem_encapsulate_export': {
+      // No deterministic encapsulation is exported: encapsulate afresh and decapsulate
+      // with the matching seed from kem_keys (as for seal).
+      const len = Number(i.length);
+      const call = () => pqc.kemEncapsulateExport(x('public_key'), x('purpose'), len);
+      if (e.error) return expectError(call, e.error);
+      const out = e.output as unknown as { encapsulation: string; secret: string };
+      const got = call();
+      assert.equal(got.encapsulation.length, out.encapsulation.length / 2);
+      assert.equal(got.secret.length, len);
+      assert.notEqual(toHex(got.secret), out.secret, 'fresh randomness');
+      const again = pqc.kemDecapsulateExport(seedFor(i.public_key!), x('purpose'), got.encapsulation, len);
+      return assert.equal(toHex(again), toHex(got.secret));
+    }
     case 'sign':
       assert.ok(e.error, 'sign has error cases only (hedged)');
       return expectError(() => pqc.sign(x('private_key'), x('purpose'), x('message')), e.error!);
@@ -73,7 +101,7 @@ describe('vectors/pqc-v1.json', () => {
 
   test('schema and size', () => {
     assert.equal(vectors.schema, 'pqc-vectors-v1');
-    assert.equal(vectors.cases.length, 106);
+    assert.equal(vectors.cases.length, 169);
   });
 
   for (const c of vectors.cases) {

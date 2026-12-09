@@ -17,12 +17,14 @@ test('built suites are exactly the exported suite ids', () => {
   assert.deepEqual(
     built.map((s: any) => [s.operation, num(s.id)]).sort(),
     [
+      ['export', pqc.EXPORT_SUITE_ID],
       ['seal', pqc.SEAL_SUITE_ID],
       ['sign', pqc.SIG_SUITE_ID],
     ].sort(),
   );
   const vectors = loadVectors();
   assert.equal(num(vectors.suites.seal), pqc.SEAL_SUITE_ID);
+  assert.equal(num(vectors.suites.export), pqc.EXPORT_SUITE_ID);
   assert.equal(num(vectors.suites.sign), pqc.SIG_SUITE_ID);
 });
 
@@ -37,6 +39,14 @@ test('seal suite 0x0001 constants', () => {
   assert.equal(s.sizes.tag, pqc.SEAL_TAG_LENGTH);
   assert.equal(s.sizes.overhead, pqc.SEAL_OVERHEAD);
   assert.equal(pqc.SEAL_OVERHEAD, pqc.SUITE_ID_LENGTH + pqc.SEAL_ENC_LENGTH + pqc.SEAL_TAG_LENGTH);
+});
+
+test('export suite 0x0003 constants', () => {
+  const s = suite('0x0003');
+  assert.equal(num(s.components.hpke_aead.id), pqc.HPKE_EXPORT_ONLY_AEAD_ID);
+  assert.equal(s.sizes.encapsulation, pqc.EXPORT_ENCAPSULATION_LENGTH);
+  assert.equal(s.sizes.secret_min, pqc.EXPORT_MIN_LENGTH);
+  assert.equal(s.sizes.secret_max, pqc.EXPORT_MAX_LENGTH);
 });
 
 test('signature suite 0x0101 constants', () => {
@@ -71,9 +81,10 @@ test('constants match real output sizes', async () => {
   assert.equal(pqc.keyId(kem.publicKey).length, pqc.KEY_ID_LENGTH);
 });
 
-test('error names are the core set of seven', () => {
+test('error names are the core set of eight', () => {
   assert.deepEqual([...pqc.PQC_ERROR_NAMES].sort(), [
     'InvalidKey',
+    'InvalidLength',
     'InvalidPurpose',
     'Malformed',
     'OpenFailed',

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Jw1980\Pqc;
 
 use Exception;
+use Jw1980\Pqc\Internal\PublicKeyCheck;
 use Jw1980\Pqc\Internal\Purpose;
 use Jw1980\Pqc\Internal\Sealer;
 use Jw1980\Pqc\Internal\XWing\CompatKem;
@@ -32,6 +33,11 @@ final class Pqc
     public const SIG_PUBLIC_KEY_LENGTH = 1984;
     public const SIG_SIGNATURE_LENGTH = 3375;
     public const KEY_ID_LENGTH = 32;
+    /** Suite id of export encapsulations: HPKE base exporter, X-Wing / HKDF-SHA256 / export-only. */
+    public const EXPORT_SUITE_ID = 0x0003;
+    public const EXPORT_ENCAPSULATION_LENGTH = 1122;
+    public const EXPORT_MIN_LENGTH = 16;
+    public const EXPORT_MAX_LENGTH = 64;
 
     private const SIG_SUITE_BYTES = "\x01\x01";
     private const MLDSA65_PUBLIC_KEY_LENGTH = 1952;
@@ -113,6 +119,42 @@ final class Pqc
         }
 
         return \hash('sha256', $publicKey, true);
+    }
+
+    /**
+     * Checks a seal public key (1216 bytes: ML-KEM-768 encapsulation key || X25519) without
+     * using it: exactly the checks `seal` runs. Returns only if the key is valid.
+     *
+     * @throws PqcException InvalidKey
+     */
+    public static function checkKemPublicKey(string $publicKey): void
+    {
+        PublicKeyCheck::kem($publicKey);
+    }
+
+    /**
+     * Checks a signature public key (1984 bytes: ML-DSA-65 || Ed25519) without using it: its
+     * length, and an Ed25519 part that is a point of the prime-order subgroup.
+     *
+     * @throws PqcException InvalidKey
+     */
+    public static function checkSigPublicKey(string $publicKey): void
+    {
+        PublicKeyCheck::sig($publicKey);
+    }
+
+    /**
+     * Establishes a fresh shared secret of `$length` bytes (16 to 64) with the holder of
+     * `$publicKey`, for `$purpose` (suite 0x0003, the RFC 9180 exporter). Send
+     * `encapsulation` (1122 bytes) to the recipient; keep `secret`. No sender authentication.
+     *
+     * @return array{encapsulation: string, secret: string}
+     *
+     * @throws PqcException InvalidPurpose, InvalidLength, InvalidKey or RandomnessUnavailable
+     */
+    public static function kemEncapsulateExport(string $publicKey, string $purpose, int $length): array
+    {
+        return Sealer::encapsulateExport(self::kem(), $publicKey, $purpose, $length);
     }
 
     /**

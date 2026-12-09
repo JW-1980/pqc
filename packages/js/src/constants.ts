@@ -13,6 +13,9 @@ export const SEAL_SUITE_ID = 0x0001;
 /** Suite `0x0101`: composite ML-DSA-65 + Ed25519, SHA-512 (RFC 10073). */
 export const SIG_SUITE_ID = 0x0101;
 
+/** Suite `0x0003`: shared-secret export, HPKE base, X-Wing / HKDF-SHA256 / export-only AEAD. */
+export const EXPORT_SUITE_ID = 0x0003;
+
 /** HPKE KEM id of X-Wing (ML-KEM-768 + X25519). */
 export const HPKE_KEM_ID = 0x647a;
 /** HPKE KDF id of HKDF-SHA256. */
@@ -30,6 +33,15 @@ export const SEAL_ENC_LENGTH = 1120;
 export const SEAL_TAG_LENGTH = 16;
 /** Bytes a sealed message adds to its plaintext (suite id + enc + tag). */
 export const SEAL_OVERHEAD = 1138;
+
+/** HPKE AEAD id "export-only" (RFC 9180 §7.3), used by suite `0x0003`. */
+export const HPKE_EXPORT_ONLY_AEAD_ID = 0xffff;
+/** Length of an export encapsulation: suite id (2) + X-Wing enc (1120). */
+export const EXPORT_ENCAPSULATION_LENGTH = 1122;
+/** Shortest secret the export operations derive. */
+export const EXPORT_MIN_LENGTH = 16;
+/** Longest secret the export operations derive. */
+export const EXPORT_MAX_LENGTH = 64;
 
 /** Signature private key length (ML-DSA-65 seed 32 || Ed25519 seed 32). */
 export const SIG_PRIVATE_KEY_LENGTH = 64;

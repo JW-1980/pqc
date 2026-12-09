@@ -10,7 +10,8 @@ namespace Jw1980\Pqc\Internal;
  *
  * Only what `SealBase` needs (RFC 9180 §5.1, §5.2, §6.1): the key schedule for mode_base
  * with the default empty psk and psk_id, and one AEAD seal with sequence number 0, whose
- * nonce is therefore base_nonce itself. No other mode, no exporter, no reusable context.
+ * nonce is therefore base_nonce itself; and, for suite 0x0003, the exporter of the
+ * export-only suite (AEAD 0xffff, RFC 9180 §5.3, §7.3). No other mode, no reusable context.
  *
  * Why this is written here and not taken from a library: `paragonie/hpke` 0.8.0 supports
  * this suite but requires ext-gmp and two ECC libraries that shared hosting cannot be
@@ -23,6 +24,9 @@ final class Hpke
 {
     /** "HPKE" || I2OSP(kem_id, 2) || I2OSP(kdf_id, 2) || I2OSP(aead_id, 2). */
     private const SUITE_ID = "HPKE\x64\x7a\x00\x01\x00\x03";
+    /** The same with the export-only AEAD id 0xffff (suite 0x0003). */
+    private const EXPORT_SUITE_ID = "HPKE\x64\x7a\x00\x01\xff\xff";
+    private const HASH_LENGTH = 32;
     private const VERSION = 'HPKE-v1';
     private const MODE_BASE = "\x00";
     private const KEY_LENGTH = 32;
@@ -76,6 +80,37 @@ final class Hpke
         } finally {
             \sodium_memzero($key);
         }
+    }
+
+    /**
+     * RFC 9180 §5.3 `Context.Export(exporterContext, length)` of the base-mode context with
+     * AEAD 0xffff: exporter_secret = LabeledExpand(secret, "exp", key_schedule_context, 32),
+     * then LabeledExpand(exporter_secret, "sec", exporterContext, length), length <= 64.
+     */
+    public static function exportWithSharedSecret(string $sharedSecret, string $info, string $exporterContext, int $length): string
+    {
+        $suite = self::EXPORT_SUITE_ID;
+        $pskIdHash = \hash_hmac('sha256', self::VERSION . $suite . 'psk_id_hash', '', true);
+        $infoHash = \hash_hmac('sha256', self::VERSION . $suite . 'info_hash' . $info, '', true);
+        $context = self::MODE_BASE . $pskIdHash . $infoHash;
+        $exporterSecret = \hash_hkdf(
+            'sha256',
+            self::VERSION . $suite . 'secret',
+            self::HASH_LENGTH,
+            \pack('n', self::HASH_LENGTH) . self::VERSION . $suite . 'exp' . $context,
+            $sharedSecret,
+        );
+        // HKDF-Expand only (the PRK is exporter_secret): T(i) = HMAC(PRK, T(i-1) || info || i).
+        $expandInfo = \pack('n', $length) . self::VERSION . $suite . 'sec' . $exporterContext;
+        $out = '';
+        $block = '';
+        for ($i = 1; \strlen($out) < $length; ++$i) {
+            $block = \hash_hmac('sha256', $block . $expandInfo . \chr($i), $exporterSecret, true);
+            $out .= $block;
+        }
+        \sodium_memzero($exporterSecret);
+
+        return \substr($out, 0, $length);
     }
 
     /** RFC 9180 §4 LabeledExtract with HKDF-SHA256; an empty salt is HMAC with an empty key. */

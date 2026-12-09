@@ -27,6 +27,9 @@ final class Sealer
     public const PUBLIC_KEY_LENGTH = 1216;
     public const ENC_LENGTH = 1120;
     public const SHARED_SECRET_LENGTH = 32;
+    public const EXPORT_SUITE_ID = "\x00\x03";
+    public const EXPORT_MIN_LENGTH = 16;
+    public const EXPORT_MAX_LENGTH = 64;
 
     private function __construct() {}
 
@@ -54,5 +57,34 @@ final class Sealer
         }
 
         return self::SUITE_ID . $enc . $ciphertext;
+    }
+
+    /**
+     * Suite 0x0003 (functional design §4.4): encapsulation = 00 03 || enc, secret =
+     * Export(00 03 || len(purpose) || purpose, length). Check order as in the Rust core:
+     * purpose, length (16..64), public key.
+     *
+     * @return array{encapsulation: string, secret: string}
+     *
+     * @throws PqcException
+     */
+    public static function encapsulateExport(Kem $kem, string $publicKey, string $purpose, int $length): array
+    {
+        $purposeLength = Purpose::check($purpose);
+        if ($length < self::EXPORT_MIN_LENGTH || $length > self::EXPORT_MAX_LENGTH) {
+            throw new PqcException(PqcError::InvalidLength);
+        }
+        PublicKeyCheck::kem($publicKey);
+        [$enc, $sharedSecret] = $kem->encapsulate($publicKey);
+        if (\strlen($enc) !== self::ENC_LENGTH || \strlen($sharedSecret) !== self::SHARED_SECRET_LENGTH) {
+            throw new \LogicException('X-Wing backend returned outputs of the wrong length');
+        }
+        try {
+            $secret = Hpke::exportWithSharedSecret($sharedSecret, $purpose, self::EXPORT_SUITE_ID . $purposeLength . $purpose, $length);
+        } finally {
+            \sodium_memzero($sharedSecret);
+        }
+
+        return ['encapsulation' => self::EXPORT_SUITE_ID . $enc, 'secret' => $secret];
     }
 }

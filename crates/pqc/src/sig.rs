@@ -48,6 +48,35 @@ pub fn sig_public_key(private: &[u8]) -> Result<Vec<u8>, Error> {
     Ok(out)
 }
 
+/// Checks a signature public key without using it (FD §3, §6).
+///
+/// The key must be 1984 bytes: the ML-DSA-65 public key (1952 bytes) followed by the Ed25519
+/// public key (32 bytes). Every 1952-byte string decodes as an ML-DSA-65 public key (`rho`
+/// and the 10-bit packed `t1` have no invalid encodings, FIPS 204 Algorithm 23), so only its
+/// length is checked. The Ed25519 part must be a canonical encoding (`y < p`, and the sign
+/// bit not set for `x = 0`) of a curve point that is not of small order and lies in the
+/// prime-order subgroup, the rule of libsodium's `crypto_core_ed25519_is_valid_point`. Any
+/// failure is [`Error::InvalidKey`].
+///
+/// This is stricter than [`verify`], which (RFC 10073 §3.3, `verify_strict`) accepts a
+/// signature under a mixed-order Ed25519 key in rare cases; an honestly generated key always
+/// passes. A key that passes here can still fail to verify a given signature, of course.
+pub fn check_sig_public_key(public_key: &[u8]) -> Result<(), Error> {
+    if public_key.len() != SIG_PUBLIC_KEY_LEN {
+        return Err(Error::InvalidKey);
+    }
+    let ed: &[u8; 32] = public_key[MLDSA_PUBLIC_KEY_LEN..]
+        .try_into()
+        .map_err(|_| Error::InvalidKey)?;
+    let key = ed25519_dalek::VerifyingKey::from_bytes(ed).map_err(|_| Error::InvalidKey)?;
+    let point = key.to_edwards();
+    // Re-encoding the decoded point gives the input back only for a canonical encoding.
+    if key.is_weak() || !point.is_torsion_free() || point.compress().as_bytes() != ed {
+        return Err(Error::InvalidKey);
+    }
+    Ok(())
+}
+
 /// Signs `message` for `purpose`. ML-DSA-65 is hedged with fresh randomness (FIPS 204
 /// Algorithm 2, randomised variant); Ed25519 is deterministic by definition.
 pub fn sign(private: &[u8], purpose: &[u8], message: &[u8]) -> Result<Vec<u8>, Error> {

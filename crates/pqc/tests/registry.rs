@@ -46,6 +46,7 @@ fn suite_list_matches_design() {
     let expected = [
         ("0x0001", "built"),
         ("0x0002", "reserved"),
+        ("0x0003", "built"),
         ("0x0101", "built"),
         ("0x0102", "reserved"),
         ("0x0103", "reserved"),
@@ -78,6 +79,37 @@ fn seal_suite_constants() {
     assert_eq!(pk.len(), SEAL_PUBLIC_KEY_LEN);
     let sealed = pqc::seal(&pk, b"pqc/registry/v1", b"", b"abc").unwrap();
     assert_eq!(sealed.len(), 3 + SEAL_OVERHEAD);
+}
+
+#[test]
+fn export_suite_constants() {
+    let s = suite(&registry(), &id(EXPORT_SUITE_ID));
+    assert_eq!(s["operation"], "export");
+    let c = &s["components"];
+    assert_eq!(c["hpke_kem"]["id"], id(HPKE_KEM_ID));
+    assert_eq!(c["hpke_kdf"]["id"], id(HPKE_KDF_ID));
+    assert_eq!(c["hpke_aead"]["id"], id(HPKE_EXPORT_ONLY_AEAD_ID));
+    assert_eq!(size(&s, "encapsulation"), EXPORT_ENCAPSULATION_LEN);
+    assert_eq!(size(&s, "enc"), SEAL_ENC_LEN);
+    assert_eq!(size(&s, "secret_min"), EXPORT_MIN_LEN);
+    assert_eq!(size(&s, "secret_max"), EXPORT_MAX_LEN);
+    let pk = pqc::kem_public_key(&[1; 32]).unwrap();
+    let (frame, secret) = pqc::kem_encapsulate_export(&pk, b"pqc/registry/v1", 32).unwrap();
+    assert_eq!(frame.len(), EXPORT_ENCAPSULATION_LEN);
+    assert_eq!(secret.len(), 32);
+}
+
+#[test]
+fn reserved_level5_suites_are_documented() {
+    let reg = registry();
+    let s2 = suite(&reg, "0x0002");
+    assert_eq!(s2["components"]["hpke_kem"]["id"], "0x0051");
+    let s3 = suite(&reg, "0x0103");
+    assert_eq!(s3["components"]["oid"], "1.3.6.1.5.5.7.6.49");
+    assert_eq!(
+        s3["components"]["algorithm"],
+        "id-MLDSA87-ECDSA-P384-SHA512"
+    );
 }
 
 #[test]

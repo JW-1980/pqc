@@ -47,7 +47,7 @@ export interface VectorCase {
 
 export interface Vectors {
   schema: string;
-  suites: { seal: string; sign: string };
+  suites: { seal: string; export: string; sign: string };
   kem_keys: { id: string; seed: string; public_key: string; key_id: string }[];
   sig_keys: { id: string; private_key: string; public_key: string; key_id: string }[];
   signatures: {

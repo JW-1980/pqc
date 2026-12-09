@@ -53,6 +53,36 @@ fn run(op: &str, i: &Value) -> Result<Value, pqc::Error> {
             &b("aad"),
             &b("sealed"),
         )?),
+        "check_kem_public_key" => {
+            pqc::check_kem_public_key(&b("public_key"))?;
+            Value::Bool(true)
+        }
+        "check_sig_public_key" => {
+            pqc::check_sig_public_key(&b("public_key"))?;
+            Value::Bool(true)
+        }
+        "kem_encapsulate_export" => {
+            let len = i["length"].as_u64().expect("length") as usize;
+            let seed: [u8; 64] = unhex(&i["encap_seed"])
+                .try_into()
+                .expect("64-byte encap_seed");
+            let (frame, secret) = pqc::hazmat::kem_encapsulate_export_with_encap_seed(
+                &b("public_key"),
+                &b("purpose"),
+                len,
+                &seed,
+            )?;
+            serde_json::json!({ "encapsulation": hex::encode(frame), "secret": hex::encode(&secret[..]) })
+        }
+        "kem_decapsulate_export" => {
+            let len = i["length"].as_u64().expect("length") as usize;
+            hex(&pqc::kem_decapsulate_export(
+                &b("seed"),
+                &b("purpose"),
+                &b("encapsulation"),
+                len,
+            )?)
+        }
         "sign" => hex(&pqc::sign(&b("private_key"), &b("purpose"), &b("message"))?),
         "verify" => {
             pqc::verify(

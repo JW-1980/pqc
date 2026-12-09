@@ -7,7 +7,7 @@ use core::fmt;
 pub enum Error {
     /// The purpose is empty, longer than 255 bytes or not printable ASCII (`0x20..=0x7e`).
     InvalidPurpose,
-    /// A key has the wrong length, or a public key fails the ML-KEM encapsulation-key check.
+    /// A key has the wrong length, or a public key fails its content checks (FD §6).
     InvalidKey,
     /// The first two bytes are not a built suite for this operation.
     UnsupportedSuite,
@@ -19,6 +19,8 @@ pub enum Error {
     VerifyFailed,
     /// The operating system random generator failed (FD §7: an error, never a default).
     RandomnessUnavailable,
+    /// A requested secret length is outside 16 to 64 bytes (export operations only).
+    InvalidLength,
 }
 
 impl Error {
@@ -32,6 +34,7 @@ impl Error {
             Error::OpenFailed => "OpenFailed",
             Error::VerifyFailed => "VerifyFailed",
             Error::RandomnessUnavailable => "RandomnessUnavailable",
+            Error::InvalidLength => "InvalidLength",
         }
     }
 }
@@ -46,6 +49,7 @@ impl fmt::Display for Error {
             Error::OpenFailed => "open failed",
             Error::VerifyFailed => "signature verification failed",
             Error::RandomnessUnavailable => "random generator unavailable",
+            Error::InvalidLength => "invalid secret length",
         };
         f.write_str(text)
     }

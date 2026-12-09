@@ -36,7 +36,7 @@ final class ApiTest extends TestCase
             $class->getMethods(\ReflectionMethod::IS_PUBLIC),
         );
         \sort($methods);
-        self::assertSame(['keyId', 'seal', 'sealBackend', 'verify'], $methods);
+        self::assertSame(['checkKemPublicKey', 'checkSigPublicKey', 'kemEncapsulateExport', 'keyId', 'seal', 'sealBackend', 'verify'], $methods);
         self::assertSame('void', (string) $class->getMethod('verify')->getReturnType());
         self::assertTrue((new \ReflectionClass(PqcException::class))->isFinal());
         foreach (\glob(\dirname(__DIR__) . '/src/{,Internal/,Internal/XWing/}*.php', \GLOB_BRACE) ?: [] as $file) {
@@ -50,7 +50,7 @@ final class ApiTest extends TestCase
     public function testErrorNamesAreStable(): void
     {
         self::assertSame(
-            ['InvalidPurpose', 'InvalidKey', 'UnsupportedSuite', 'Malformed', 'VerifyFailed', 'RandomnessUnavailable'],
+            ['InvalidPurpose', 'InvalidKey', 'UnsupportedSuite', 'Malformed', 'VerifyFailed', 'RandomnessUnavailable', 'InvalidLength'],
             \array_map(static fn(PqcError $e) => $e->value, PqcError::cases()),
         );
         $e = new PqcException(PqcError::VerifyFailed);

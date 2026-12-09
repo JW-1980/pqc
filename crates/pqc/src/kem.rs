@@ -127,6 +127,26 @@ pub fn open(
 /// Checks the purpose and parses the public key (length and encapsulation-key check).
 pub(crate) fn prepare_seal(public_key: &[u8], purpose: &[u8]) -> Result<(PublicKey, u8), Error> {
     let purpose_len = purpose::check(purpose)?;
+    Ok((parse_public_key(public_key)?, purpose_len))
+}
+
+/// Checks a seal public key without using it: exactly the checks [`seal`] runs on its
+/// `public_key` argument (FD §3, §6).
+///
+/// The key must be 1216 bytes, laid out as the ML-KEM-768 encapsulation key (1184 bytes)
+/// followed by the X25519 public key (32 bytes); its ML-KEM part must pass the FIPS 203
+/// §7.2 encapsulation-key (modulus) check, and its X25519 part must not be a low-order
+/// point. Any failure is [`Error::InvalidKey`]. A key that passes is accepted by [`seal`]
+/// (and by `kem_encapsulate_export`) in every binding.
+///
+/// A key in the swapped layout (X25519 first) has the right length and is refused here with
+/// overwhelming probability, because its ML-KEM part then fails the modulus check.
+pub fn check_kem_public_key(public_key: &[u8]) -> Result<(), Error> {
+    parse_public_key(public_key).map(|_| ())
+}
+
+/// Length, encapsulation-key check and X25519 contributory check (all [`Error::InvalidKey`]).
+pub(crate) fn parse_public_key(public_key: &[u8]) -> Result<PublicKey, Error> {
     if public_key.len() != SEAL_PUBLIC_KEY_LEN {
         return Err(Error::InvalidKey);
     }
@@ -136,7 +156,7 @@ pub(crate) fn prepare_seal(public_key: &[u8], purpose: &[u8]) -> Result<(PublicK
     if !x25519_part_is_contributory(public_key) {
         return Err(Error::InvalidKey);
     }
-    Ok((pk, purpose_len))
+    Ok(pk)
 }
 
 /// Whether the X25519 part of an X-Wing public key gives a non-zero X25519 shared secret.
@@ -186,7 +206,7 @@ pub(crate) fn seal_prepared(
     Ok(sealed)
 }
 
-fn check_seed_len(seed: &[u8]) -> Result<(), Error> {
+pub(crate) fn check_seed_len(seed: &[u8]) -> Result<(), Error> {
     if seed.len() != SEAL_PRIVATE_KEY_LEN {
         return Err(Error::InvalidKey);
     }
@@ -214,7 +234,13 @@ fn hpke_aad(purpose: &[u8], purpose_len: u8, aad: &[u8]) -> Vec<u8> {
 /// (`XWing::encap_with_rng`), so a second draw or a different size is a broken
 /// invariant of the pinned dependency and panics rather than yielding predictable bytes.
 /// The X-Wing known-answer test through `hazmat::seal_with_encap_seed` checks this.
-struct OneShotRng<'a>(Option<&'a [u8; ENCAP_SEED_LEN]>);
+pub(crate) struct OneShotRng<'a>(Option<&'a [u8; ENCAP_SEED_LEN]>);
+
+impl<'a> OneShotRng<'a> {
+    pub(crate) fn new(seed: &'a [u8; ENCAP_SEED_LEN]) -> Self {
+        OneShotRng(Some(seed))
+    }
+}
 
 impl TryRng for OneShotRng<'_> {
     type Error = Infallible;

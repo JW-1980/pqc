@@ -10,7 +10,7 @@
 //!
 //! A failure throws a JavaScript `Error` whose `name` is the stable name of the core error
 //! ([`pqc::Error::name`]: `InvalidPurpose`, `InvalidKey`, `UnsupportedSuite`, `Malformed`,
-//! `OpenFailed`, `VerifyFailed`, `RandomnessUnavailable`) and whose `message` is the core's
+//! `OpenFailed`, `VerifyFailed`, `RandomnessUnavailable`, `InvalidLength`) and whose `message` is the core's
 //! `Display` text. The TypeScript package turns it into a `PqcError`.
 //!
 //! # Secrets in memory
@@ -127,4 +127,45 @@ pub fn verify(
 #[wasm_bindgen(js_name = keyId)]
 pub fn key_id(public_key: &[u8]) -> Result<Vec<u8>, JsValue> {
     pqc::key_id(public_key).map(|id| id.to_vec()).map_err(to_js)
+}
+
+/// Checks a 1216-byte seal public key without using it (the checks of `seal`). Returns
+/// nothing if it is valid; throws `InvalidKey` otherwise.
+#[wasm_bindgen(js_name = checkKemPublicKey)]
+pub fn check_kem_public_key(public_key: &[u8]) -> Result<(), JsValue> {
+    pqc::check_kem_public_key(public_key).map_err(to_js)
+}
+
+/// Checks a 1984-byte signature public key without using it. Throws `InvalidKey` if not.
+#[wasm_bindgen(js_name = checkSigPublicKey)]
+pub fn check_sig_public_key(public_key: &[u8]) -> Result<(), JsValue> {
+    pqc::check_sig_public_key(public_key).map_err(to_js)
+}
+
+/// Establishes a shared secret of `length` (16 to 64) bytes with the holder of
+/// `public_key` (suite `0x0003`). Returns `[encapsulation (1122), secret (length)]`.
+#[wasm_bindgen(js_name = kemEncapsulateExport)]
+pub fn kem_encapsulate_export(
+    public_key: &[u8],
+    purpose: &[u8],
+    length: usize,
+) -> Result<Array, JsValue> {
+    let (encapsulation, secret) =
+        pqc::kem_encapsulate_export(public_key, purpose, length).map_err(to_js)?;
+    // `secret` is `Zeroizing<Vec<u8>>`, wiped when dropped after the copy.
+    Ok(Array::of2(&to_array(&encapsulation), &to_array(&secret)))
+}
+
+/// Recovers the shared secret of `kemEncapsulateExport` with the recipient's 32-byte seed.
+#[wasm_bindgen(js_name = kemDecapsulateExport)]
+pub fn kem_decapsulate_export(
+    seed: Vec<u8>,
+    purpose: &[u8],
+    encapsulation: &[u8],
+    length: usize,
+) -> Result<Uint8Array, JsValue> {
+    let seed = Zeroizing::new(seed);
+    let secret =
+        pqc::kem_decapsulate_export(&seed, purpose, encapsulation, length).map_err(to_js)?;
+    Ok(to_array(&secret))
 }

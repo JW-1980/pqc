@@ -15,13 +15,14 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * The contract vectors vectors/pqc-v1.json, for every operation this package has:
- * verify, key_id and seal (open, sign and the key derivations are private-key operations
+ * verify, key_id, seal, the public-key checks and kem_encapsulate_export (open, sign,
+ * kem_decapsulate_export and the key derivations are private-key operations
  * that this package deliberately does not have).
  */
 final class VectorsTest extends TestCase
 {
-    private const APPLICABLE = ['verify', 'key_id', 'seal'];
-    private const NOT_APPLICABLE = ['open', 'sign', 'kem_public_key', 'sig_public_key'];
+    private const APPLICABLE = ['verify', 'key_id', 'seal', 'check_kem_public_key', 'check_sig_public_key', 'kem_encapsulate_export'];
+    private const NOT_APPLICABLE = ['open', 'sign', 'kem_public_key', 'sig_public_key', 'kem_decapsulate_export'];
 
     /** @return iterable<string, array{array<string, mixed>}> */
     public static function cases(string $op): iterable
@@ -52,6 +53,65 @@ final class VectorsTest extends TestCase
     }
 
     /** @return iterable<string, array{array<string, mixed>}> */
+    public static function checkCases(): iterable
+    {
+        yield from self::cases('check_kem_public_key');
+        yield from self::cases('check_sig_public_key');
+    }
+
+    /** @return iterable<string, array{array<string, mixed>}> */
+    public static function exportCases(): iterable
+    {
+        return self::cases('kem_encapsulate_export');
+    }
+
+    /** @param array<string, mixed> $case */
+    #[DataProvider('checkCases')]
+    public function testCheckPublicKey(array $case): void
+    {
+        $publicKey = Repo::unhex($case['inputs']['public_key']);
+        $call = $case['op'] === 'check_kem_public_key'
+            ? static fn() => Pqc::checkKemPublicKey($publicKey)
+            : static fn() => Pqc::checkSigPublicKey($publicKey);
+        if (isset($case['expected']['error'])) {
+            self::assertErrorName($case['expected']['error'], $call);
+        } else {
+            self::assertTrue($case['expected']['valid']);
+            $call();
+            $this->addToAssertionCount(1);
+        }
+    }
+
+    /**
+     * With the vector's `encap_seed`, the shipped Sealer reproduces the core's encapsulation
+     * and secret byte for byte (X-Wing, the RFC 9180 exporter with AEAD 0xffff, the frame).
+     *
+     * @param array<string, mixed> $case
+     */
+    #[DataProvider('exportCases')]
+    public function testEncapsulateExport(array $case): void
+    {
+        $in = $case['inputs'];
+        $publicKey = Repo::unhex($in['public_key']);
+        $purpose = Repo::unhex($in['purpose']);
+        $length = (int) $in['length'];
+        $fixed = new FixedSeedKem(Repo::unhex($in['encap_seed']));
+        if (isset($case['expected']['error'])) {
+            self::assertErrorName($case['expected']['error'], static fn() => Pqc::kemEncapsulateExport($publicKey, $purpose, $length));
+            self::assertErrorName($case['expected']['error'], static fn() => Sealer::encapsulateExport($fixed, $publicKey, $purpose, $length));
+
+            return;
+        }
+        $got = Sealer::encapsulateExport($fixed, $publicKey, $purpose, $length);
+        self::assertSame($case['expected']['output']['encapsulation'], \bin2hex($got['encapsulation']));
+        self::assertSame($case['expected']['output']['secret'], \bin2hex($got['secret']));
+        $random = Pqc::kemEncapsulateExport($publicKey, $purpose, $length);
+        self::assertSame(Pqc::EXPORT_ENCAPSULATION_LENGTH, \strlen($random['encapsulation']));
+        self::assertSame($length, \strlen($random['secret']));
+        self::assertNotSame($got['secret'], $random['secret']);
+    }
+
+    /** @return iterable<string, array{array<string, mixed>}> */
     public static function signatures(): iterable
     {
         foreach (Repo::vectors()['signatures'] as $signature) {
@@ -71,7 +131,7 @@ final class VectorsTest extends TestCase
         foreach (\array_keys($counts) as $op) {
             self::assertContains($op, [...self::APPLICABLE, ...self::NOT_APPLICABLE], "unknown op $op");
         }
-        self::assertSame(106, \array_sum($counts));
+        self::assertSame(169, \array_sum($counts));
         self::assertSame(38, $counts['verify']);
         self::assertSame(3, $counts['key_id']);
         self::assertSame(21, $counts['seal']);

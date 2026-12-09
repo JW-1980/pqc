@@ -195,3 +195,66 @@ export function keyId(publicKey: Uint8Array): Uint8Array {
   const k = bytes(publicKey, 'InvalidKey', 'publicKey');
   return call(() => wasm.keyId(k));
 }
+
+/**
+ * Checks a 1216-byte seal public key (ML-KEM-768 encapsulation key 1184 || X25519 32)
+ * without using it: exactly the checks of {@link seal}. Throws `InvalidKey` if it fails.
+ */
+export function checkKemPublicKey(publicKey: Uint8Array): void {
+  const k = bytes(publicKey, 'InvalidKey', 'publicKey');
+  call(() => wasm.checkKemPublicKey(k));
+}
+
+/**
+ * Checks a 1984-byte signature public key without using it: length, and an Ed25519 part
+ * that is a point of the prime-order subgroup. Throws `InvalidKey` if it fails.
+ */
+export function checkSigPublicKey(publicKey: Uint8Array): void {
+  const k = bytes(publicKey, 'InvalidKey', 'publicKey');
+  call(() => wasm.checkSigPublicKey(k));
+}
+
+/** The result of {@link kemEncapsulateExport}. */
+export interface ExportedSecret {
+  /** Send this to the recipient: `00 03 || enc (1120)`, 1122 bytes. */
+  readonly encapsulation: Uint8Array;
+  /** The shared secret (16 to 64 bytes). Keep secret. */
+  readonly secret: Uint8Array;
+}
+
+function exportLength(length: unknown): number {
+  if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0) {
+    throw new PqcError('InvalidLength', 'length must be an integer from 16 to 64');
+  }
+  return length;
+}
+
+/**
+ * Establishes a fresh shared secret of `length` bytes (16 to 64) with the holder of
+ * `publicKey`, for `purpose` (suite `0x0003`, RFC 9180 exporter). No sender authentication.
+ */
+export function kemEncapsulateExport(publicKey: Uint8Array, purpose: Purpose, length: number): ExportedSecret {
+  const p = purposeBytes(purpose);
+  const n = exportLength(length);
+  const k = bytes(publicKey, 'InvalidKey', 'publicKey');
+  const pair = call(() => wasm.kemEncapsulateExport(k, p, n)) as unknown[];
+  return { encapsulation: pair[0] as Uint8Array, secret: pair[1] as Uint8Array };
+}
+
+/**
+ * Recovers the secret of {@link kemEncapsulateExport} with the recipient's 32-byte seed. A
+ * tampered encapsulation does not throw: it yields an unrelated secret (implicit rejection),
+ * so confirm the secret before relying on it.
+ */
+export function kemDecapsulateExport(
+  seed: Uint8Array,
+  purpose: Purpose,
+  encapsulation: Uint8Array,
+  length: number,
+): Uint8Array {
+  const p = purposeBytes(purpose);
+  const n = exportLength(length);
+  const s = bytes(seed, 'InvalidKey', 'seed');
+  const e = bytes(encapsulation, 'Malformed', 'encapsulation');
+  return call(() => wasm.kemDecapsulateExport(s, p, e, n));
+}

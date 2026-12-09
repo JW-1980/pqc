@@ -14,7 +14,10 @@ use curve25519_dalek::edwards::EdwardsPoint;
 use curve25519_dalek::scalar::Scalar;
 use ml_kem::EncapsulationKey768;
 use pqc::Error;
-use pqc::hazmat::{ENCAP_SEED_LEN, seal_with_encap_seed, sign_deterministic};
+use pqc::hazmat::{
+    ENCAP_SEED_LEN, kem_encapsulate_export_with_encap_seed, seal_with_encap_seed,
+    sign_deterministic,
+};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha512};
 use sha3::Sha3_256;
@@ -639,6 +642,7 @@ pub fn build(existing: Option<&Value>) -> Value {
     for (name, suite) in [
         ("suite-0x0000", 0x0000u16),
         ("suite-0x0002-reserved", 0x0002),
+        ("suite-0x0003-export", 0x0003),
         ("suite-0x0101-signature", 0x0101),
         ("suite-0xffff", 0xffff),
     ] {
@@ -1087,11 +1091,509 @@ pub fn build(existing: Option<&Value>) -> Value {
         expect_err(Error::InvalidKey),
     );
 
+    // ---- check_kem_public_key (G4) ---------------------------------------------------------
+    let check_kem = |cases: &mut Cases, id: &str, comment: &str, pk: &[u8], err: Option<Error>| {
+        let got = pqc::check_kem_public_key(pk);
+        assert_eq!(got, err.map_or(Ok(()), Err), "{id}");
+        // Exactly seal's verdict on the key.
+        assert_eq!(
+            got,
+            pqc::seal(pk, PURPOSE, b"", b"").map(|_| ()),
+            "{id}: check and seal disagree"
+        );
+        cases.push(
+            &format!("check_kem_public_key/{id}"),
+            "check_kem_public_key",
+            comment,
+            json!({ "public_key": h(pk) }),
+            err.map_or(json!({ "valid": true }), expect_err),
+        );
+    };
+    for (i, pk) in kem_pks.iter().enumerate() {
+        check_kem(
+            &mut cases,
+            &format!("ok-{}", i + 1),
+            "a derived public key",
+            pk,
+            None,
+        );
+    }
+    for (name, comment, pk) in &bad_pks {
+        check_kem(&mut cases, name, comment, pk, Some(Error::InvalidKey));
+    }
+    for (name, comment, point) in x25519_low_order_points() {
+        check_kem(
+            &mut cases,
+            &format!("x25519-{name}"),
+            &format!("X25519 part is {comment}"),
+            &with_x25519_public_part(pk1, &point),
+            Some(Error::InvalidKey),
+        );
+    }
+    check_kem(
+        &mut cases,
+        "swapped-layout",
+        "the same key in the wrong layout X25519 (32) || ML-KEM (1184): its ML-KEM part fails the modulus check",
+        &[&pk1[1184..], &pk1[..1184]].concat(),
+        Some(Error::InvalidKey),
+    );
+    check_kem(
+        &mut cases,
+        "sig-key",
+        "a signature public key (1984 bytes)",
+        pk1s,
+        Some(Error::InvalidKey),
+    );
+
+    // ---- check_sig_public_key (G4) ---------------------------------------------------------
+    let check_sig = |cases: &mut Cases, id: &str, comment: &str, pk: &[u8], err: Option<Error>| {
+        assert_eq!(
+            pqc::check_sig_public_key(pk),
+            err.map_or(Ok(()), Err),
+            "{id}"
+        );
+        cases.push(
+            &format!("check_sig_public_key/{id}"),
+            "check_sig_public_key",
+            comment,
+            json!({ "public_key": h(pk) }),
+            err.map_or(json!({ "valid": true }), expect_err),
+        );
+    };
+    for (i, pk) in sig_pks.iter().enumerate() {
+        check_sig(
+            &mut cases,
+            &format!("ok-{}", i + 1),
+            "a derived public key",
+            pk,
+            None,
+        );
+    }
+    check_sig(
+        &mut cases,
+        "len-1983",
+        "public key one byte short",
+        &pk1s[..1983],
+        Some(Error::InvalidKey),
+    );
+    check_sig(
+        &mut cases,
+        "len-1985",
+        "public key one byte long",
+        &[pk1s.as_slice(), &[0]].concat(),
+        Some(Error::InvalidKey),
+    );
+    check_sig(
+        &mut cases,
+        "kem-key",
+        "a seal public key (1216 bytes)",
+        pk1,
+        Some(Error::InvalidKey),
+    );
+    {
+        let a = EdwardsPoint::mul_base(&Scalar::from_bytes_mod_order([7u8; 32]));
+        let t8: EdwardsPoint = EIGHT_TORSION[1];
+        let mut y_p_plus_3 = [0xffu8; 32];
+        y_p_plus_3[0] = 0xf0;
+        y_p_plus_3[31] = 0x7f;
+        let mut y_p_plus_1 = [0xffu8; 32];
+        y_p_plus_1[0] = 0xee;
+        y_p_plus_1[31] = 0x7f;
+        let ed_cases: [(&str, &str, [u8; 32], Option<Error>); 7] = [
+            (
+                "ed-prime-order",
+                "Ed25519 part 7B, a point of prime order",
+                a.compress().to_bytes(),
+                None,
+            ),
+            (
+                "ed-not-a-point",
+                "Ed25519 part does not decode to a curve point",
+                undecodable_ed25519_key(),
+                Some(Error::InvalidKey),
+            ),
+            (
+                "ed-identity",
+                "Ed25519 part is the identity (small order)",
+                EdwardsPoint::default().compress().to_bytes(),
+                Some(Error::InvalidKey),
+            ),
+            (
+                "ed-order-8",
+                "Ed25519 part is a point of order 8",
+                t8.compress().to_bytes(),
+                Some(Error::InvalidKey),
+            ),
+            (
+                "ed-mixed-order",
+                "Ed25519 part is 7B + T8 (mixed order, not in the prime-order subgroup); verify can accept such a key in rare cases (verify/ed-mixed-order-key-h-0-mod-8), the check refuses it",
+                (a + t8).compress().to_bytes(),
+                Some(Error::InvalidKey),
+            ),
+            (
+                "ed-noncanonical-identity",
+                "Ed25519 part is the identity encoded with y = p + 1",
+                y_p_plus_1,
+                Some(Error::InvalidKey),
+            ),
+            (
+                "ed-noncanonical-y-p-plus-3",
+                "Ed25519 part has y = p + 3 (non-canonical; decodes to a point of y = 3, which is not in the prime-order subgroup)",
+                y_p_plus_3,
+                Some(Error::InvalidKey),
+            ),
+        ];
+        for (name, comment, ed, err) in ed_cases {
+            check_sig(
+                &mut cases,
+                name,
+                comment,
+                &[&pk1s[..1952], &ed[..]].concat(),
+                err,
+            );
+        }
+    }
+
+    // ---- kem_encapsulate_export / kem_decapsulate_export (G5, suite 0x0003) -----------------
+    let mut exported = Vec::new();
+    for (n, (name, comment, purpose, len)) in [
+        ("len-32", "32-byte secret", PURPOSE.to_vec(), 32usize),
+        ("len-16", "shortest secret (16 bytes)", PURPOSE.to_vec(), 16),
+        ("len-64", "longest secret (64 bytes)", PURPOSE.to_vec(), 64),
+        (
+            "purpose-255",
+            "purpose of the maximum length 255",
+            long_purpose.clone(),
+            32,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut encap_seed = [0u8; ENCAP_SEED_LEN];
+        encap_seed.copy_from_slice(&pattern(ENCAP_SEED_LEN, 0x90 + n as u8));
+        let (frame, secret) =
+            kem_encapsulate_export_with_encap_seed(pk1, &purpose, len, &encap_seed)
+                .expect("export");
+        cases.push(
+            &format!("kem_encapsulate_export/{name}"),
+            "kem_encapsulate_export",
+            comment,
+            json!({ "public_key": h(pk1), "purpose": h(&purpose), "length": len, "encap_seed": h(&encap_seed) }),
+            json!({ "output": { "encapsulation": h(&frame), "secret": h(&secret) } }),
+        );
+        cases.push(
+            &format!("kem_decapsulate_export/{name}"),
+            "kem_decapsulate_export",
+            comment,
+            json!({ "seed": h(seed1), "purpose": h(&purpose), "encapsulation": h(&frame), "length": len }),
+            json!({ "output": h(&secret) }),
+        );
+        exported.push((purpose, len, frame, secret));
+    }
+    let zero_seed = h(&[0u8; ENCAP_SEED_LEN]);
+    let enc_export_err = |cases: &mut Cases,
+                          id: &str,
+                          comment: &str,
+                          pk: &[u8],
+                          purpose: &[u8],
+                          len: usize,
+                          err: Error| {
+        cases.push(
+            &format!("kem_encapsulate_export/{id}"),
+            "kem_encapsulate_export",
+            comment,
+            json!({ "public_key": h(pk), "purpose": h(purpose), "length": len, "encap_seed": zero_seed }),
+            expect_err(err),
+        );
+    };
+    enc_export_err(
+        &mut cases,
+        "purpose-empty",
+        "empty purpose",
+        pk1,
+        b"",
+        32,
+        Error::InvalidPurpose,
+    );
+    enc_export_err(
+        &mut cases,
+        "purpose-non-ascii",
+        "invalid purpose label",
+        pk1,
+        &bad_purposes[5].1,
+        32,
+        Error::InvalidPurpose,
+    );
+    for len in [0usize, 15, 65, 8160] {
+        enc_export_err(
+            &mut cases,
+            &format!("length-{len}"),
+            "secret length outside 16..=64",
+            pk1,
+            PURPOSE,
+            len,
+            Error::InvalidLength,
+        );
+    }
+    enc_export_err(
+        &mut cases,
+        "pk-len-1215",
+        "public key one byte short",
+        &pk1[..1215],
+        PURPOSE,
+        32,
+        Error::InvalidKey,
+    );
+    enc_export_err(
+        &mut cases,
+        "pk-modulus",
+        "ML-KEM part fails the encapsulation-key check",
+        &modulus_failing_public_key(pk1),
+        PURPOSE,
+        32,
+        Error::InvalidKey,
+    );
+    enc_export_err(
+        &mut cases,
+        "pk-x25519-u0",
+        "X25519 part is u = 0 (low order)",
+        &with_x25519_public_part(pk1, &[0u8; 32]),
+        PURPOSE,
+        32,
+        Error::InvalidKey,
+    );
+    enc_export_err(
+        &mut cases,
+        "precedence-purpose-before-length",
+        "invalid purpose and length: the purpose is checked first",
+        b"",
+        b"",
+        0,
+        Error::InvalidPurpose,
+    );
+    enc_export_err(
+        &mut cases,
+        "precedence-length-before-key",
+        "invalid length and key: the length is checked first",
+        b"",
+        PURPOSE,
+        0,
+        Error::InvalidLength,
+    );
+
+    let (purpose, len, frame, secret) = exported[0].clone();
+    let dec_case = |cases: &mut Cases,
+                    id: &str,
+                    comment: &str,
+                    seed: &[u8],
+                    purpose: &[u8],
+                    frame: &[u8],
+                    len: usize,
+                    expected: Value| {
+        cases.push(
+            &format!("kem_decapsulate_export/{id}"),
+            "kem_decapsulate_export",
+            comment,
+            json!({ "seed": h(seed), "purpose": h(purpose), "encapsulation": h(frame), "length": len }),
+            expected,
+        );
+    };
+    // Implicit rejection: no error, a different secret (pinned so every binding agrees).
+    let other = |seed: &[u8], p: &[u8], f: &[u8], l: usize| {
+        let out = pqc::kem_decapsulate_export(seed, p, f, l).expect("implicit rejection");
+        assert_ne!(&out[..out.len().min(len)], &secret[..len.min(out.len())]);
+        json!({ "output": h(&out) })
+    };
+    let other_purpose = b"pqc/vectors/v2";
+    dec_case(
+        &mut cases,
+        "wrong-purpose",
+        "another purpose: no error, an unrelated secret",
+        seed1,
+        other_purpose,
+        &frame,
+        len,
+        other(seed1, other_purpose, &frame, len),
+    );
+    dec_case(
+        &mut cases,
+        "wrong-seed",
+        "another recipient's seed: no error, an unrelated secret",
+        &kem_seeds[1],
+        &purpose,
+        &frame,
+        len,
+        other(&kem_seeds[1], &purpose, &frame, len),
+    );
+    dec_case(
+        &mut cases,
+        "other-length",
+        "length 33 instead of 32: the length is bound, an unrelated secret",
+        seed1,
+        &purpose,
+        &frame,
+        33,
+        other(seed1, &purpose, &frame, 33),
+    );
+    for (name, index) in [
+        ("flip-enc-mlkem-first", 2usize),
+        ("flip-enc-x25519-last", frame.len() - 1),
+    ] {
+        let bad = flip(&frame, index);
+        dec_case(
+            &mut cases,
+            name,
+            "one bit flipped in enc: implicit rejection, an unrelated secret and no error",
+            seed1,
+            &purpose,
+            &bad,
+            len,
+            other(seed1, &purpose, &bad, len),
+        );
+    }
+    dec_case(
+        &mut cases,
+        "purpose-empty",
+        "empty purpose",
+        seed1,
+        b"",
+        &frame,
+        len,
+        expect_err(Error::InvalidPurpose),
+    );
+    dec_case(
+        &mut cases,
+        "length-15",
+        "secret length outside 16..=64",
+        seed1,
+        &purpose,
+        &frame,
+        15,
+        expect_err(Error::InvalidLength),
+    );
+    dec_case(
+        &mut cases,
+        "length-65",
+        "secret length outside 16..=64",
+        seed1,
+        &purpose,
+        &frame,
+        65,
+        expect_err(Error::InvalidLength),
+    );
+    dec_case(
+        &mut cases,
+        "seed-len-31",
+        "seed of the wrong length",
+        &seed1[..31],
+        &purpose,
+        &frame,
+        len,
+        expect_err(Error::InvalidKey),
+    );
+    dec_case(
+        &mut cases,
+        "len-0",
+        "empty encapsulation",
+        seed1,
+        &purpose,
+        b"",
+        len,
+        expect_err(Error::Malformed),
+    );
+    dec_case(
+        &mut cases,
+        "len-1",
+        "shorter than the suite id",
+        seed1,
+        &purpose,
+        &frame[..1],
+        len,
+        expect_err(Error::Malformed),
+    );
+    dec_case(
+        &mut cases,
+        "len-1121",
+        "one byte short",
+        seed1,
+        &purpose,
+        &frame[..1121],
+        len,
+        expect_err(Error::Malformed),
+    );
+    dec_case(
+        &mut cases,
+        "appended-1",
+        "one byte appended",
+        seed1,
+        &purpose,
+        &[frame.as_slice(), &[0]].concat(),
+        len,
+        expect_err(Error::Malformed),
+    );
+    let (_, _, _, sealed_hello) = &sealed_ok[1];
+    dec_case(
+        &mut cases,
+        "suite-0x0001-seal",
+        "the first 1122 bytes of a sealed message (suite 0x0001)",
+        seed1,
+        &purpose,
+        &sealed_hello[..1122],
+        len,
+        expect_err(Error::UnsupportedSuite),
+    );
+    dec_case(
+        &mut cases,
+        "suite-0x0004",
+        "unknown suite id",
+        seed1,
+        &purpose,
+        &with_suite(&frame, 0x0004),
+        len,
+        expect_err(Error::UnsupportedSuite),
+    );
+    {
+        let m = [0x5cu8; 32];
+        let built = seal_with_x25519_part(pk1, PURPOSE, b"", b"", &m, &[0u8; 32], &[0u8; 32]);
+        let noncontrib = with_suite(&built[..1122], 0x0003);
+        dec_case(
+            &mut cases,
+            "non-contributory-ct-x25519-u0",
+            "X25519 part of enc is u = 0: all-zero X25519 shared secret, refused as in open",
+            seed1,
+            &purpose,
+            &noncontrib,
+            len,
+            expect_err(Error::OpenFailed),
+        );
+    }
+    dec_case(
+        &mut cases,
+        "precedence-length-before-seed",
+        "invalid length and seed: the length is checked first",
+        &seed1[..31],
+        &purpose,
+        &frame,
+        0,
+        expect_err(Error::InvalidLength),
+    );
+    dec_case(
+        &mut cases,
+        "precedence-seed-before-suite",
+        "invalid seed and unknown suite: the seed is checked first",
+        &seed1[..31],
+        &purpose,
+        &with_suite(&frame, 0x0001),
+        len,
+        expect_err(Error::InvalidKey),
+    );
+
     json!({
         "schema": SCHEMA,
-        "description": "Contract vectors for the pqc bindings: suite 0x0001 (HPKE base, X-Wing / HKDF-SHA256 / ChaCha20-Poly1305) and suite 0x0101 (RFC 10073 MLDSA65-Ed25519-SHA512). All byte strings are lower-case hex. See vectors/README.md.",
+        "description": "Contract vectors for the pqc bindings: suite 0x0001 (HPKE base, X-Wing / HKDF-SHA256 / ChaCha20-Poly1305), suite 0x0003 (HPKE base exporter, X-Wing / HKDF-SHA256 / export-only) and suite 0x0101 (RFC 10073 MLDSA65-Ed25519-SHA512), and public-key checks. All byte strings are lower-case hex; lengths are numbers. See vectors/README.md.",
         "generator": "cargo run -p pqc --example gen-vectors",
-        "suites": { "seal": "0x0001", "sign": "0x0101" },
+        "suites": { "seal": "0x0001", "export": "0x0003", "sign": "0x0101" },
         "kem_keys": kem_keys,
         "sig_keys": sig_keys,
         "signatures": signatures,

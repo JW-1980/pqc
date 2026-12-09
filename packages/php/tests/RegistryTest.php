@@ -42,6 +42,18 @@ final class RegistryTest extends TestCase
         }
     }
 
+    public function testExportSuite(): void
+    {
+        $suite = self::suite('0x0003');
+        self::assertSame('built', $suite['status']);
+        self::assertSame(Pqc::EXPORT_SUITE_ID, \hexdec(\substr($suite['id'], 2)));
+        self::assertSame("\x00\x03", Sealer::EXPORT_SUITE_ID);
+        self::assertSame('0xffff', $suite['components']['hpke_aead']['id']);
+        self::assertSame(Pqc::EXPORT_ENCAPSULATION_LENGTH, $suite['sizes']['encapsulation']);
+        self::assertSame(Pqc::EXPORT_MIN_LENGTH, $suite['sizes']['secret_min']);
+        self::assertSame(Pqc::EXPORT_MAX_LENGTH, $suite['sizes']['secret_max']);
+    }
+
     public function testSignatureSuite(): void
     {
         $suite = self::suite('0x0101');

@@ -4,7 +4,9 @@
 //!
 //! It shares only the primitives (`hkdf`, `chacha20poly1305`) with the code under test, not
 //! the key schedule. The official HPKE-PQ vector (`tests/hpke_pq.rs`) checks the oracle
-//! itself against draft-ietf-hpke-pq-05 Appendix A.5.
+//! itself against draft-ietf-hpke-pq-05 Appendix A.5, including its exporter
+//! ([`rfc9180_export`] with AEAD `0x0003`); suite `0x0003` uses the same exporter with the
+//! export-only AEAD id `0xffff` (`tests/export.rs`).
 
 #![allow(dead_code)]
 
@@ -16,7 +18,46 @@ use sha2::Sha256;
 /// RFC 9180 §5.1 `KeySchedule<ROLE>(mode_base, shared_secret, info, "", "")`.
 /// Returns (key, base_nonce).
 pub fn rfc9180_key_schedule(shared_secret: &[u8], info: &[u8]) -> ([u8; 32], [u8; 12]) {
-    let suite_id = [b'H', b'P', b'K', b'E', 0x64, 0x7a, 0x00, 0x01, 0x00, 0x03];
+    let (key, nonce, _) = key_schedule(shared_secret, info, 0x0003);
+    (key, nonce)
+}
+
+/// RFC 9180 §5.3 `Context.Export(exporter_context, L)` of the base-mode context for
+/// (KEM 0x647a, KDF 0x0001, `aead_id`).
+pub fn rfc9180_export(
+    shared_secret: &[u8],
+    info: &[u8],
+    aead_id: u16,
+    exporter_context: &[u8],
+    length: usize,
+) -> Vec<u8> {
+    let (_, _, exporter_secret) = key_schedule(shared_secret, info, aead_id);
+    let suite_id = suite_id(aead_id);
+    let len = (length as u16).to_be_bytes();
+    let label_info = [
+        len.as_slice(),
+        b"HPKE-v1",
+        &suite_id,
+        b"sec",
+        exporter_context,
+    ]
+    .concat();
+    let mut out = vec![0u8; length];
+    Hkdf::<Sha256>::from_prk(&exporter_secret)
+        .unwrap()
+        .expand(&label_info, &mut out)
+        .unwrap();
+    out
+}
+
+fn suite_id(aead_id: u16) -> [u8; 10] {
+    let a = aead_id.to_be_bytes();
+    [b'H', b'P', b'K', b'E', 0x64, 0x7a, 0x00, 0x01, a[0], a[1]]
+}
+
+/// (key, base_nonce, exporter_secret); key and nonce are meaningless for AEAD 0xffff.
+fn key_schedule(shared_secret: &[u8], info: &[u8], aead_id: u16) -> ([u8; 32], [u8; 12], [u8; 32]) {
+    let suite_id = suite_id(aead_id);
     let labeled_ikm =
         |label: &[u8], ikm: &[u8]| [b"HPKE-v1".as_slice(), &suite_id, label, ikm].concat();
     let extract = |salt: &[u8], label: &[u8], ikm: &[u8]| {
@@ -36,9 +77,11 @@ pub fn rfc9180_key_schedule(shared_secret: &[u8], info: &[u8]) -> ([u8; 32], [u8
     let secret = extract(shared_secret, b"secret", b"");
     let mut key = [0u8; 32];
     let mut nonce = [0u8; 12];
+    let mut exporter_secret = [0u8; 32];
     expand(&secret, b"key", &context, &mut key);
     expand(&secret, b"base_nonce", &context, &mut nonce);
-    (key, nonce)
+    expand(&secret, b"exp", &context, &mut exporter_secret);
+    (key, nonce, exporter_secret)
 }
 
 /// ChaCha20-Poly1305 encryption: ciphertext || tag.

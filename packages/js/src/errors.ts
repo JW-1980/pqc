@@ -7,6 +7,7 @@ export const PQC_ERROR_NAMES = [
   'OpenFailed',
   'VerifyFailed',
   'RandomnessUnavailable',
+  'InvalidLength',
 ] as const;
 
 /** One of the stable error names. */

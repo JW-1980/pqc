@@ -9,7 +9,9 @@
 //! that lists `pqc` with this feature as a normal dependency) makes this module available
 //! to every crate in that build. Products must enable it only in `[dev-dependencies]`.
 
-use crate::{Error, kem, sig};
+use zeroize::Zeroizing;
+
+use crate::{Error, export, kem, sig};
 
 /// Length of the caller-supplied encapsulation seed: draft-connolly-cfrg-xwing-kem §5.4.1
 /// `eseed` (first 32 bytes for ML-KEM-768, last 32 bytes for the X25519 ephemeral key).
@@ -25,6 +27,18 @@ pub fn seal_with_encap_seed(
 ) -> Result<Vec<u8>, Error> {
     let (pk, purpose_len) = kem::prepare_seal(public_key, purpose)?;
     kem::seal_prepared(&pk, purpose, purpose_len, aad, plaintext, encap_seed)
+}
+
+/// [`crate::kem_encapsulate_export`] with the X-Wing encapsulation randomness supplied by
+/// the caller.
+pub fn kem_encapsulate_export_with_encap_seed(
+    public_key: &[u8],
+    purpose: &[u8],
+    length: usize,
+    encap_seed: &[u8; ENCAP_SEED_LEN],
+) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), Error> {
+    let (pk, purpose_len) = export::prepare(public_key, purpose, length)?;
+    export::encapsulate_prepared(&pk, purpose, purpose_len, length, encap_seed)
 }
 
 /// [`crate::sign`] with the deterministic variant of ML-DSA-65 (FIPS 204 Algorithm 2 with

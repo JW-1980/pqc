@@ -1,0 +1,42 @@
+// Shared-secret export (suite 0x0003) and public-key checks through the package.
+import assert from 'node:assert/strict';
+import { before, test } from 'node:test';
+import * as pqc from '../dist/index.js';
+
+before(() => pqc.init());
+
+const isErr = (name: string) => (e: unknown) => e instanceof pqc.PqcError && e.code === name;
+
+test('export round trip and frame', () => {
+  const { privateKey, publicKey } = pqc.kemGenerate();
+  for (const len of [16, 32, 64]) {
+    const { encapsulation, secret } = pqc.kemEncapsulateExport(publicKey, 'x/export/v1', len);
+    assert.equal(encapsulation.length, pqc.EXPORT_ENCAPSULATION_LENGTH);
+    assert.deepEqual([...encapsulation.subarray(0, 2)], [0x00, 0x03]);
+    assert.deepEqual(pqc.kemDecapsulateExport(privateKey, 'x/export/v1', encapsulation, len), secret);
+    assert.notDeepEqual(pqc.kemDecapsulateExport(privateKey, 'x/export/v2', encapsulation, len), secret);
+  }
+});
+
+test('export length arguments that are not integers are InvalidLength', () => {
+  const { publicKey, privateKey } = pqc.kemGenerate();
+  for (const bad of [15, 65, 1.5, -1, Number.NaN, '32' as unknown as number]) {
+    assert.throws(() => pqc.kemEncapsulateExport(publicKey, 'x/y/v1', bad), isErr('InvalidLength'));
+    assert.throws(
+      () => pqc.kemDecapsulateExport(privateKey, 'x/y/v1', new Uint8Array(1122), bad),
+      isErr('InvalidLength'),
+    );
+  }
+});
+
+test('checks accept generated keys and refuse the other kind', () => {
+  const kem = pqc.kemGenerate().publicKey;
+  const sig = pqc.sigGenerate().publicKey;
+  pqc.checkKemPublicKey(kem);
+  pqc.checkSigPublicKey(sig);
+  assert.throws(() => pqc.checkKemPublicKey(sig), isErr('InvalidKey'));
+  assert.throws(() => pqc.checkSigPublicKey(kem), isErr('InvalidKey'));
+  assert.throws(() => pqc.checkKemPublicKey('x' as unknown as Uint8Array), isErr('InvalidKey'));
+  const swapped = new Uint8Array([...kem.subarray(1184), ...kem.subarray(0, 1184)]);
+  assert.throws(() => pqc.checkKemPublicKey(swapped), isErr('InvalidKey'));
+});

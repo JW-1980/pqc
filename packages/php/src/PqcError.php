@@ -17,8 +17,9 @@ enum PqcError: string
     case InvalidPurpose = 'InvalidPurpose';
 
     /**
-     * A public key has the wrong length, its ML-KEM part fails the FIPS 203 encapsulation-key
-     * check, or (seal only) its X25519 part gives an all-zero shared secret.
+     * A public key has the wrong length or fails its content checks: the ML-KEM part fails the
+     * FIPS 203 encapsulation-key check or the X25519 part is a low-order point (seal keys), or
+     * the Ed25519 part is not a point of the prime-order subgroup (signature keys).
      */
     case InvalidKey = 'InvalidKey';
 
@@ -34,6 +35,9 @@ enum PqcError: string
     /** The operating system's random generator failed. */
     case RandomnessUnavailable = 'RandomnessUnavailable';
 
+    /** A requested secret length is outside 16 to 64 bytes (kemEncapsulateExport). */
+    case InvalidLength = 'InvalidLength';
+
     public function message(): string
     {
         return match ($this) {
@@ -43,6 +47,7 @@ enum PqcError: string
             self::Malformed => 'malformed input',
             self::VerifyFailed => 'signature verification failed',
             self::RandomnessUnavailable => 'random generator unavailable',
+            self::InvalidLength => 'invalid secret length',
         };
     }
 }
