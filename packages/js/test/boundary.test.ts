@@ -8,6 +8,8 @@ import { ascii, concat, flipBit } from './helpers.ts';
 
 const P = 'pqc-js/boundary/v1';
 const empty = new Uint8Array();
+/** End of the ML-DSA-87 half of a signature: suite id (2) + 4627. */
+const ML_END = 2 + 4627;
 
 function expectError(fn: () => unknown, name: pqc.PqcErrorName, label = ''): void {
   try {
@@ -107,17 +109,17 @@ describe('JS boundary', () => {
       expectError(() => pqc.kemPublicKey(new Uint8Array(n)), 'InvalidKey', `kem seed ${n}`);
       expectError(() => pqc.open(new Uint8Array(n), P, aad, sealed), 'InvalidKey', `open seed ${n}`);
     }
-    for (const n of [0, 32, 63, 65, 128]) {
+    for (const n of [0, 32, 64, 95, 97, 128]) {
       expectError(() => pqc.sigPublicKey(new Uint8Array(n)), 'InvalidKey', `sig private ${n}`);
       expectError(() => pqc.sign(new Uint8Array(n), P, message), 'InvalidKey', `sign private ${n}`);
     }
-    for (const n of [0, 32, 1215, 1217, 1984]) {
+    for (const n of [0, 32, 1216, 1664, 1666, 2689]) {
       expectError(() => pqc.seal(new Uint8Array(n), P, aad, plaintext), 'InvalidKey', `seal pk ${n}`);
     }
-    for (const n of [0, 1216, 1983, 1985]) {
+    for (const n of [0, 1665, 1984, 2688, 2690]) {
       expectError(() => pqc.verify(new Uint8Array(n), P, message, signature), 'InvalidKey', `verify pk ${n}`);
     }
-    for (const n of [0, 31, 33, 1215, 1217, 1983, 1985]) {
+    for (const n of [0, 31, 33, 1216, 1664, 1666, 1984, 2688, 2690]) {
       expectError(() => pqc.keyId(new Uint8Array(n)), 'InvalidKey', `keyId ${n}`);
     }
   });
@@ -156,7 +158,7 @@ describe('JS boundary', () => {
   });
 
   test('open: a flipped bit at every byte position gives OpenFailed or UnsupportedSuite', () => {
-    // suite id (0..2), enc ML-KEM (2..1090), enc X25519 (1090..1122), ciphertext, tag.
+    // suite id (0..2), enc ML-KEM-1024 (2..1570), enc P-384 point (1570..1667), ciphertext, tag.
     for (let i = 0; i < sealed.length; i++) {
       const name = i < 2 ? 'UnsupportedSuite' : 'OpenFailed';
       expectError(() => pqc.open(kem.privateKey, P, aad, flipBit(sealed, i, i % 8)), name, `flip byte ${i}`);
@@ -170,7 +172,7 @@ describe('JS boundary', () => {
       expectError(() => pqc.open(kem.privateKey, P, aad, sealed.subarray(0, n)), name, `truncated to ${n}`);
     }
     expectError(() => pqc.open(kem.privateKey, P, aad, concat(sealed, new Uint8Array(1))), 'OpenFailed', 'appended');
-    for (const id of [0x0000, 0x0002, 0x0100, 0x0101, 0x0102, 0x0103, 0xffff]) {
+    for (const id of [0x0000, 0x0001, 0x0003, 0x0004, 0x0100, 0x0101, 0x0102, 0x0103, 0xffff]) {
       const changed = sealed.slice();
       changed[0] = id >> 8;
       changed[1] = id & 0xff;
@@ -184,11 +186,11 @@ describe('JS boundary', () => {
     bad[0] = 0xff;
     bad[1] = (bad[1]! | 0x0f) & 0xff;
     expectError(() => pqc.seal(bad, P, aad, plaintext), 'InvalidKey', 'modulus check');
-    // Last coefficient of t (t is bytes 0..1152, then rho): high nibble of byte 1150 and
-    // byte 1151 hold coefficient 767; set it to 0xfff.
+    // Last coefficient of t (t is bytes 0..1536, then rho): high nibble of byte 1534 and
+    // byte 1535 hold coefficient 1023; set it to 0xfff.
     const bad2 = kem.publicKey.slice();
-    bad2[1150] = (bad2[1150]! | 0xf0) & 0xff;
-    bad2[1151] = 0xff;
+    bad2[1534] = (bad2[1534]! | 0xf0) & 0xff;
+    bad2[1535] = 0xff;
     expectError(() => pqc.seal(bad2, P, aad, plaintext), 'InvalidKey', 'modulus check, last coefficient');
   });
 
@@ -198,31 +200,36 @@ describe('JS boundary', () => {
     expectError(() => pqc.verify(pqc.sigGenerate().publicKey, P, message, signature), 'VerifyFailed', 'key');
     expectError(() => pqc.verify(sig.publicKey, P, message, flipBit(signature, 0)), 'UnsupportedSuite', 'suite hi');
     expectError(() => pqc.verify(sig.publicKey, P, message, flipBit(signature, 1)), 'UnsupportedSuite', 'suite lo');
-    // ML-DSA half: bytes 2..3311; Ed25519 half: 3311..3375. Every Ed25519 byte, every 7th ML-DSA byte.
-    for (let i = 2; i < signature.length; i += i < 3311 ? 7 : 1) {
+    // ML-DSA half: bytes 2..4629; DER ECDSA half: 4629..end. Every ECDSA byte, every 7th ML-DSA byte.
+    for (let i = 2; i < signature.length; i += i < ML_END ? 7 : 1) {
       expectError(() => pqc.verify(sig.publicKey, P, message, flipBit(signature, i, i % 8)), 'VerifyFailed', `flip ${i}`);
     }
-    // Public key: ML-DSA part and Ed25519 part.
-    for (const i of [0, 1000, 1951, 1952, 1983]) {
+    // Public key: ML-DSA part, the P-384 tag byte and the P-384 point.
+    for (const i of [0, 1000, 2591, 2592, 2600, 2688]) {
       expectError(() => pqc.verify(flipBit(sig.publicKey, i), P, message, signature), 'VerifyFailed', `pk flip ${i}`);
     }
   });
 
   test('verify: one valid and one invalid half, in both orders', () => {
     const other = pqc.sign(sig.privateKey, P, ascii('another message'));
-    const mldsaOk = concat(signature.subarray(0, 3311), other.subarray(3311));
-    const ed25519Ok = concat(other.subarray(0, 3311), signature.subarray(3311));
-    expectError(() => pqc.verify(sig.publicKey, P, message, mldsaOk), 'VerifyFailed', 'valid ML-DSA, invalid Ed25519');
-    expectError(() => pqc.verify(sig.publicKey, P, message, ed25519Ok), 'VerifyFailed', 'invalid ML-DSA, valid Ed25519');
+    const mldsaOk = concat(signature.subarray(0, ML_END), other.subarray(ML_END));
+    const ecdsaOk = concat(other.subarray(0, ML_END), signature.subarray(ML_END));
+    expectError(() => pqc.verify(sig.publicKey, P, message, mldsaOk), 'VerifyFailed', 'valid ML-DSA, invalid ECDSA');
+    expectError(() => pqc.verify(sig.publicKey, P, message, ecdsaOk), 'VerifyFailed', 'invalid ML-DSA, valid ECDSA');
     pqc.verify(sig.publicKey, P, message, signature);
   });
 
   test('verify: truncated, extended and wrong-suite signatures', () => {
-    for (const n of [0, 1, 2, 3, 3310, 3311, 3374]) {
+    for (const n of [0, 1, 2, 3, 4628, ML_END, pqc.SIG_SIGNATURE_MIN_LENGTH - 1]) {
       expectError(() => pqc.verify(sig.publicKey, P, message, signature.subarray(0, n)), 'Malformed', `truncated ${n}`);
     }
-    expectError(() => pqc.verify(sig.publicKey, P, message, concat(signature, new Uint8Array(1))), 'Malformed', 'appended');
-    expectError(() => pqc.verify(sig.publicKey, P, message, concat(new Uint8Array([0, 1]), signature.subarray(2))), 'UnsupportedSuite', 'seal suite');
+    // A shorter or longer DER ECDSA half within the length range breaks the DER: VerifyFailed.
+    expectError(() => pqc.verify(sig.publicKey, P, message, signature.subarray(0, signature.length - 1)), 'VerifyFailed', 'truncated by 1');
+    const appendedName = signature.length + 1 > pqc.SIG_SIGNATURE_MAX_LENGTH ? 'Malformed' : 'VerifyFailed';
+    expectError(() => pqc.verify(sig.publicKey, P, message, concat(signature, new Uint8Array(1))), appendedName, 'appended');
+    expectError(() => pqc.verify(sig.publicKey, P, message, concat(signature, new Uint8Array(pqc.SIG_SIGNATURE_MAX_LENGTH))), 'Malformed', 'far too long');
+    expectError(() => pqc.verify(sig.publicKey, P, message, concat(new Uint8Array([0, 2]), signature.subarray(2))), 'UnsupportedSuite', 'seal suite');
+    expectError(() => pqc.verify(sig.publicKey, P, message, concat(new Uint8Array([1, 1]), signature.subarray(2))), 'UnsupportedSuite', 'retired 0x0101');
   });
 
   test('a seal ciphertext is not a signature and vice versa', () => {

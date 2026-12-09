@@ -35,19 +35,19 @@ describe('fresh randomness in WebAssembly', () => {
     const s1 = pqc.seal(publicKey, PURPOSE, aad, plaintext);
     const s2 = pqc.seal(publicKey, PURPOSE, aad, plaintext);
     assert.ok(!equal(s1, s2));
-    assert.ok(!equal(s1.subarray(2, 1122), s2.subarray(2, 1122)), 'enc differs');
+    assert.ok(!equal(s1.subarray(2, 1667), s2.subarray(2, 1667)), 'enc differs');
     assert.deepEqual(pqc.open(privateKey, PURPOSE, aad, s1), plaintext);
     assert.deepEqual(pqc.open(privateKey, PURPOSE, aad, s2), plaintext);
   });
 
-  test('sign: two signatures of the same input differ (hedged ML-DSA), both verify', () => {
+  test('sign: two signatures of the same input differ (hedged ML-DSA and ECDSA), both verify', () => {
     const { privateKey, publicKey } = pqc.sigGenerate();
     const message = ascii('the same message');
     const g1 = pqc.sign(privateKey, PURPOSE, message);
     const g2 = pqc.sign(privateKey, PURPOSE, message);
     assert.ok(!equal(g1, g2));
-    assert.ok(!equal(g1.subarray(2, -64), g2.subarray(2, -64)), 'ML-DSA half differs');
-    assert.deepEqual(g1.subarray(-64), g2.subarray(-64), 'Ed25519 half is deterministic');
+    assert.ok(!equal(g1.subarray(2, 4629), g2.subarray(2, 4629)), 'ML-DSA half differs');
+    assert.ok(!equal(g1.subarray(4629), g2.subarray(4629)), 'ECDSA half differs (RFC 6979 with random extra input)');
     pqc.verify(publicKey, PURPOSE, message, g1);
     pqc.verify(publicKey, PURPOSE, message, g2);
   });
@@ -56,7 +56,7 @@ describe('fresh randomness in WebAssembly', () => {
     const { publicKey } = pqc.kemGenerate();
     const seen = new Set<string>();
     for (let n = 0; n < 100; n++) {
-      seen.add(Buffer.from(pqc.seal(publicKey, PURPOSE, new Uint8Array(), new Uint8Array(1)).subarray(2, 1122)).toString('hex'));
+      seen.add(Buffer.from(pqc.seal(publicKey, PURPOSE, new Uint8Array(), new Uint8Array(1)).subarray(2, 1667)).toString('hex'));
     }
     assert.equal(seen.size, 100);
   });

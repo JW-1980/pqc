@@ -1,7 +1,7 @@
 {
   "name": "@jw-1980/pqc",
   "version": "0.1.0",
-  "description": "Hybrid post-quantum seal/open (X-Wing HPKE) and sign/verify (RFC 10073 ML-DSA-65 + Ed25519), WebAssembly build of the pqc Rust core",
+  "description": "Hybrid post-quantum seal/open (HPKE MLKEM1024-P384) and sign/verify (RFC 10073 ML-DSA-87 + ECDSA P-384), security level 5, WebAssembly build of the pqc Rust core",
   "license": "MIT",
   "repository": {
     "type": "git",

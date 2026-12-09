@@ -30,15 +30,9 @@ function run(command, args, options = {}) {
 // --- the portable-backend flags, read from the workspace config (single source) -------
 const config = readFileSync(join(repoDir, '.cargo', 'config.toml'), 'utf8');
 const cfgs = [...config.matchAll(/"--cfg",\s*'([a-z0-9_]+="[a-z]+")'/g)].map((m) => m[1]);
-const expected = [
-  'curve25519_dalek_backend="serial"',
-  'chacha20_backend="soft"',
-  'poly1305_backend="soft"',
-  'sha2_backend="soft"',
-  'keccak_backend="soft"',
-];
+const expected = ['aes_backend="soft"', 'polyval_backend="soft"', 'sha2_backend="soft"', 'keccak_backend="soft"'];
 if (cfgs.length !== expected.length || !expected.every((c) => cfgs.includes(c))) {
-  fail(`.cargo/config.toml does not hold exactly the five portable --cfg flags; found ${JSON.stringify(cfgs)}`);
+  fail(`.cargo/config.toml does not hold exactly the four portable --cfg flags; found ${JSON.stringify(cfgs)}`);
 }
 // CARGO_ENCODED_RUSTFLAGS takes precedence over RUSTFLAGS and build.rustflags, so the
 // build uses exactly these flags whatever the caller's environment holds.

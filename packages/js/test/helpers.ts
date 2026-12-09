@@ -48,6 +48,7 @@ export interface VectorCase {
 export interface Vectors {
   schema: string;
   suites: { seal: string; export: string; sign: string };
+  retired_suites: string[];
   kem_keys: { id: string; seed: string; public_key: string; key_id: string }[];
   sig_keys: { id: string; private_key: string; public_key: string; key_id: string }[];
   signatures: {
@@ -62,7 +63,7 @@ export interface Vectors {
 }
 
 export function loadVectors(): Vectors {
-  return JSON.parse(readFileSync(`${repoRoot}vectors/pqc-v1.json`, 'utf8')) as Vectors;
+  return JSON.parse(readFileSync(`${repoRoot}vectors/pqc-v2.json`, 'utf8')) as Vectors;
 }
 
 export function loadRegistry(): any {

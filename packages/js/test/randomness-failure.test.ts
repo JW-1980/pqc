@@ -60,5 +60,5 @@ test('crypto missing entirely: RandomnessUnavailable; works again once restored'
   } finally {
     restore();
   }
-  assert.equal(pqc.kemGenerate().publicKey.length, 1216);
+  assert.equal(pqc.kemGenerate().publicKey.length, 1665);
 });

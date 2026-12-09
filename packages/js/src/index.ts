@@ -1,6 +1,8 @@
 /**
- * `@jw-1980/pqc`: hybrid post-quantum seal/open (X-Wing HPKE, suite `0x0001`) and
- * sign/verify (RFC 10073 ML-DSA-65 + Ed25519, suite `0x0101`).
+ * `@jw-1980/pqc`: hybrid post-quantum seal/open (HPKE MLKEM1024-P384 / HKDF-SHA384 /
+ * AES-256-GCM, suite `0x0002`) and sign/verify (RFC 10073 ML-DSA-87 + ECDSA P-384, suite
+ * `0x0103`), security level 5 (decision D12). The former level-3 suite ids `0x0001`,
+ * `0x0003` and `0x0101` are retired and refused with `UnsupportedSuite`.
  *
  * Every operation runs in the WebAssembly build of the Rust core (`crates/pqc-wasm`);
  * this module only checks argument types, converts the purpose and maps errors to
@@ -16,9 +18,9 @@ export { PqcError, PQC_ERROR_NAMES, isPqcErrorName, type PqcErrorName } from './
 
 /** A key pair: the private key (a seed) and the raw public key. */
 export interface KeyPair {
-  /** Private seed: 32 bytes for seal keys, 64 bytes for signing keys. Keep secret. */
+  /** Private key: a 32-byte seed for seal keys, 96 bytes (ML-DSA-87 seed 32 || ECPrivateKey DER 64) for signing keys. Keep secret. */
   readonly privateKey: Uint8Array;
-  /** Raw public key: 1216 bytes for seal keys, 1984 bytes for signing keys. */
+  /** Raw public key: 1665 bytes for seal keys, 2689 bytes for signing keys. */
   readonly publicKey: Uint8Array;
 }
 
@@ -123,12 +125,12 @@ function keyPair(pair: unknown[]): KeyPair {
   return { privateKey: pair[0] as Uint8Array, publicKey: pair[1] as Uint8Array };
 }
 
-/** Generates a seal key pair: a fresh 32-byte private seed and its 1216-byte public key. */
+/** Generates a seal key pair: a fresh 32-byte private seed and its 1665-byte public key. */
 export function kemGenerate(): KeyPair {
   return keyPair(call(() => wasm.kemGenerate()));
 }
 
-/** Derives the 1216-byte seal public key from a 32-byte private seed (how a stored key is loaded). */
+/** Derives the 1665-byte seal public key from a 32-byte private seed (how a stored key is loaded). */
 export function kemPublicKey(seed: Uint8Array): Uint8Array {
   const s = bytes(seed, 'InvalidKey', 'seed');
   return call(() => wasm.kemPublicKey(s));
@@ -136,7 +138,7 @@ export function kemPublicKey(seed: Uint8Array): Uint8Array {
 
 /**
  * Seals `plaintext` to `publicKey` for `purpose`, authenticating `aad` as well (FD §4.1).
- * Output: `00 01 || enc (1120) || ciphertext (plaintext + 16)`.
+ * Output: `00 02 || enc (1665) || ciphertext (plaintext + 16)`.
  */
 export function seal(publicKey: Uint8Array, purpose: Purpose, aad: Uint8Array, plaintext: Uint8Array): Uint8Array {
   const p = purposeBytes(purpose);
@@ -158,18 +160,19 @@ export function open(seed: Uint8Array, purpose: Purpose, aad: Uint8Array, sealed
   return call(() => wasm.open(s, p, a, c));
 }
 
-/** Generates a signing key pair: a fresh 64-byte private key and its 1984-byte public key. */
+/** Generates a signing key pair: a fresh 96-byte private key and its 2689-byte public key. */
 export function sigGenerate(): KeyPair {
   return keyPair(call(() => wasm.sigGenerate()));
 }
 
-/** Derives the 1984-byte signature public key from a 64-byte private key. */
+/** Derives the 2689-byte signature public key from a 96-byte private key. */
 export function sigPublicKey(privateKey: Uint8Array): Uint8Array {
   const k = bytes(privateKey, 'InvalidKey', 'privateKey');
   return call(() => wasm.sigPublicKey(k));
 }
 
-/** Signs `message` for `purpose` (hedged ML-DSA-65 + Ed25519, FD §4.2). Output: 3375 bytes. */
+/** Signs `message` for `purpose` (hedged ML-DSA-87 + ECDSA P-384, FD §4.2). Output: 4637 to
+ * 4733 bytes (the DER ECDSA signature varies in length). */
 export function sign(privateKey: Uint8Array, purpose: Purpose, message: Uint8Array): Uint8Array {
   const p = purposeBytes(purpose);
   const k = bytes(privateKey, 'InvalidKey', 'privateKey');
@@ -190,15 +193,16 @@ export function verify(publicKey: Uint8Array, purpose: Purpose, message: Uint8Ar
   call(() => wasm.verify(k, p, m, s));
 }
 
-/** Key id: SHA-256 of a 1216- or 1984-byte public key (FD §4.3); other lengths are `InvalidKey`. */
+/** Key id: SHA-256 of a 1665- or 2689-byte public key (FD §4.3); other lengths are `InvalidKey`. */
 export function keyId(publicKey: Uint8Array): Uint8Array {
   const k = bytes(publicKey, 'InvalidKey', 'publicKey');
   return call(() => wasm.keyId(k));
 }
 
 /**
- * Checks a 1216-byte seal public key (ML-KEM-768 encapsulation key 1184 || X25519 32)
- * without using it: exactly the checks of {@link seal}. Throws `InvalidKey` if it fails.
+ * Checks a 1665-byte seal public key (ML-KEM-1024 encapsulation key 1568 || uncompressed
+ * P-384 point 97) without using it: exactly the checks of {@link seal} (ML-KEM modulus check;
+ * P-384 tag `0x04`, on the curve, not the identity). Throws `InvalidKey` if it fails.
  */
 export function checkKemPublicKey(publicKey: Uint8Array): void {
   const k = bytes(publicKey, 'InvalidKey', 'publicKey');
@@ -206,8 +210,8 @@ export function checkKemPublicKey(publicKey: Uint8Array): void {
 }
 
 /**
- * Checks a 1984-byte signature public key without using it: length, and an Ed25519 part
- * that is a point of the prime-order subgroup. Throws `InvalidKey` if it fails.
+ * Checks a 2689-byte signature public key without using it: length, and a P-384 part that
+ * is an uncompressed (`0x04`) point on the curve. Throws `InvalidKey` if it fails.
  */
 export function checkSigPublicKey(publicKey: Uint8Array): void {
   const k = bytes(publicKey, 'InvalidKey', 'publicKey');
@@ -216,7 +220,7 @@ export function checkSigPublicKey(publicKey: Uint8Array): void {
 
 /** The result of {@link kemEncapsulateExport}. */
 export interface ExportedSecret {
-  /** Send this to the recipient: `00 03 || enc (1120)`, 1122 bytes. */
+  /** Send this to the recipient: `00 04 || enc (1665)`, 1667 bytes. */
   readonly encapsulation: Uint8Array;
   /** The shared secret (16 to 64 bytes). Keep secret. */
   readonly secret: Uint8Array;
@@ -231,7 +235,7 @@ function exportLength(length: unknown): number {
 
 /**
  * Establishes a fresh shared secret of `length` bytes (16 to 64) with the holder of
- * `publicKey`, for `purpose` (suite `0x0003`, RFC 9180 exporter). No sender authentication.
+ * `publicKey`, for `purpose` (suite `0x0004`, RFC 9180 exporter). No sender authentication.
  */
 export function kemEncapsulateExport(publicKey: Uint8Array, purpose: Purpose, length: number): ExportedSecret {
   const p = purposeBytes(purpose);
@@ -243,8 +247,9 @@ export function kemEncapsulateExport(publicKey: Uint8Array, purpose: Purpose, le
 
 /**
  * Recovers the secret of {@link kemEncapsulateExport} with the recipient's 32-byte seed. A
- * tampered encapsulation does not throw: it yields an unrelated secret (implicit rejection),
- * so confirm the secret before relying on it.
+ * tampered ML-KEM part does not throw: it yields an unrelated secret (implicit rejection),
+ * so confirm the secret before relying on it. A P-384 part that is not a curve point throws
+ * `OpenFailed`.
  */
 export function kemDecapsulateExport(
   seed: Uint8Array,

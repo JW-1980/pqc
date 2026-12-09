@@ -1,4 +1,4 @@
-// Group (a): every case of vectors/pqc-v1.json through the package's public API.
+// Group (a): every case of vectors/pqc-v2.json through the package's public API.
 import assert from 'node:assert/strict';
 import { before, describe, test } from 'node:test';
 import * as pqc from '../dist/index.js';
@@ -86,7 +86,7 @@ function run(c: VectorCase): void {
       const expected = hex(e.output!);
       const sealed = pqc.seal(x('public_key'), x('purpose'), x('aad'), plaintext);
       assert.equal(sealed.length, expected.length, 'same length as the vector output');
-      assert.deepEqual([...sealed.subarray(0, 2)], [0x00, 0x01]);
+      assert.deepEqual([...sealed.subarray(0, 2)], [0x00, 0x02]);
       assert.ok(!equal(sealed, expected), 'fresh randomness: differs from the vector output');
       const opened = pqc.open(seedFor(i.public_key!), x('purpose'), x('aad'), sealed);
       return assert.equal(toHex(opened), i.plaintext);
@@ -96,12 +96,12 @@ function run(c: VectorCase): void {
   }
 }
 
-describe('vectors/pqc-v1.json', () => {
+describe('vectors/pqc-v2.json', () => {
   before(() => pqc.init());
 
   test('schema and size', () => {
-    assert.equal(vectors.schema, 'pqc-vectors-v1');
-    assert.equal(vectors.cases.length, 169);
+    assert.equal(vectors.schema, 'pqc-vectors-v2');
+    assert.equal(vectors.cases.length, 226);
   });
 
   for (const c of vectors.cases) {
@@ -122,13 +122,13 @@ describe('vectors/pqc-v1.json', () => {
     }
   });
 
-  test('signatures: every listed signature verifies; re-signing gives the same Ed25519 half', () => {
+  test('signatures: every listed signature verifies; re-signing gives a new, valid signature', () => {
     for (const s of vectors.signatures) {
       pqc.verify(hex(s.public_key), hex(s.purpose), hex(s.message), hex(s.signature));
       const mine = pqc.sign(hex(s.private_key), hex(s.purpose), hex(s.message));
       pqc.verify(hex(s.public_key), hex(s.purpose), hex(s.message), mine);
-      assert.equal(toHex(mine.subarray(-64)), s.signature.slice(-128), 'Ed25519 half is deterministic');
-      assert.notEqual(toHex(mine.subarray(2, -64)), s.signature.slice(4, -128), 'ML-DSA half is hedged');
+      assert.notEqual(toHex(mine.subarray(2, 4629)), s.signature.slice(4, 2 * 4629), 'ML-DSA half is hedged');
+      assert.notEqual(toHex(mine.subarray(4629)), s.signature.slice(2 * 4629), 'ECDSA half is hedged');
     }
   });
 });

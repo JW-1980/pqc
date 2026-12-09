@@ -8,13 +8,13 @@ test('every operation before init() throws a plain Error, not a PqcError or a tr
   const calls: (() => unknown)[] = [
     () => pqc.kemGenerate(),
     () => pqc.kemPublicKey(new Uint8Array(32)),
-    () => pqc.seal(new Uint8Array(1216), 'a/b/v1', new Uint8Array(), new Uint8Array()),
-    () => pqc.open(new Uint8Array(32), 'a/b/v1', new Uint8Array(), new Uint8Array(1138)),
+    () => pqc.seal(new Uint8Array(1665), 'a/b/v1', new Uint8Array(), new Uint8Array()),
+    () => pqc.open(new Uint8Array(32), 'a/b/v1', new Uint8Array(), new Uint8Array(1683)),
     () => pqc.sigGenerate(),
-    () => pqc.sigPublicKey(new Uint8Array(64)),
-    () => pqc.sign(new Uint8Array(64), 'a/b/v1', new Uint8Array()),
-    () => pqc.verify(new Uint8Array(1984), 'a/b/v1', new Uint8Array(), new Uint8Array(3375)),
-    () => pqc.keyId(new Uint8Array(1216)),
+    () => pqc.sigPublicKey(new Uint8Array(96)),
+    () => pqc.sign(new Uint8Array(96), 'a/b/v1', new Uint8Array()),
+    () => pqc.verify(new Uint8Array(2689), 'a/b/v1', new Uint8Array(), new Uint8Array(4733)),
+    () => pqc.keyId(new Uint8Array(1665)),
   ];
   for (const call of calls) {
     assert.throws(call, (e: unknown) => e instanceof Error && !(e instanceof pqc.PqcError) && /init\(\)/.test(e.message));
@@ -24,6 +24,6 @@ test('every operation before init() throws a plain Error, not a PqcError or a tr
   assert.equal(p1, p2, 'init() returns one shared promise');
   await p1;
   assert.equal(pqc.isReady(), true);
-  assert.equal(pqc.kemGenerate().publicKey.length, 1216);
+  assert.equal(pqc.kemGenerate().publicKey.length, 1665);
 });
 
