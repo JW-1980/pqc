@@ -85,10 +85,18 @@ ML-DSA-65 verification always uses `pqcrypto_compat`'s pure PHP (no PHP version 
 
 ### Performance
 
-Measured on the development machine (PHP 8.3.6 CLI, opcache and JIT off, 2026-12-09),
-`php bench/bench.php`; see the report of that run for the numbers. Measure on your own host
-with the same script: `seal` and `verify` cost milliseconds each in pure PHP, which matters
-inside a web request. `pqcrypto_compat` recommends enabling opcache and JIT.
+Measured on the development machine (Linux container, 4 vCPU, PHP 8.3.6 CLI, libsodium
+1.0.18, backend `pqcrypto_compat`, 2026-12-09) with `php bench/bench.php 50`:
+
+| Operation | opcache/JIT off: median (mean) | opcache + tracing JIT: median (mean) |
+|---|---|---|
+| `seal`, 32-byte plaintext | 3.1 ms (3.7 ms) | 3.6 ms (4.1 ms) |
+| `seal`, 64 KiB plaintext | 3.2 ms (3.8 ms) | 3.8 ms (3.8 ms) |
+| `verify` | 9.0 ms (10.5 ms) | 5.3 ms (5.2 ms) |
+
+The first call in a fresh process (what a web request without persistent workers pays) took
+6.7–11 ms for `seal` and 15–25 ms for `verify` in three runs, on top of autoloading. Measure
+on your own host with the same script before relying on these numbers in a request path.
 
 ## What is implemented here and what comes from libraries
 
