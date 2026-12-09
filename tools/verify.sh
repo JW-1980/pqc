@@ -42,8 +42,14 @@ noflags_out=$(RUSTFLAGS="" CARGO_TARGET_DIR="$ROOT/target/noflags" \
 echo "$noflags_out" | grep -E '^test result:' || true
 # The build script's output persists in the target directory, so this also works when the
 # run above was fully cached (cargo -vv then prints no rustc command lines).
-backend=$(cat "$ROOT"/target/noflags/debug/build/curve25519-dalek-*/output 2>/dev/null \
-    | grep -o 'curve25519_dalek_backend="[a-z0-9_]*"' | sort -u | tr '\n' ' ')
+# Cargo keeps two directories per build script (curve25519-dalek-<hash>): one holds the
+# compiled script and has no `output` file, the other holds its output. A plain `cat` of the
+# glob therefore failed under `set -o pipefail` on a fresh target directory (CI run
+# 48206699656) and the script exited silently; `find` lists only existing files, and `|| true`
+# lets the explicit error below print.
+backend=$(find "$ROOT/target/noflags" -path '*/build/curve25519-dalek-*/output' -type f \
+    -exec grep -ho 'curve25519_dalek_backend="[a-z0-9_]*"' {} + 2>/dev/null \
+    | sort -u | tr '\n' ' ' || true)
 echo "no-flags run: curve25519-dalek backend chosen by its build script: ${backend:-none found}"
 # On x86_64 the build script's default is "simd"; seeing "serial" there means the workspace
 # flags were still applied. Other architectures default to "serial" themselves.
