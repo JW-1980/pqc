@@ -1,0 +1,45 @@
+{
+  "name": "@jw-1980/pqc",
+  "version": "0.1.0",
+  "description": "Hybrid post-quantum seal/open (X-Wing HPKE) and sign/verify (RFC 10073 ML-DSA-65 + Ed25519), WebAssembly build of the pqc Rust core",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JW-1980/pqc",
+    "directory": "packages/js"
+  },
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "wasm/pqc_wasm.js",
+    "wasm/pqc_wasm.d.ts",
+    "wasm/pqc_wasm_bg.wasm",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "test": "node --test --experimental-strip-types \"test/*.test.ts\""
+  },
+  "devDependencies": {
+    "@noble/ciphers": "2.5.0",
+    "@noble/curves": "2.5.0",
+    "@noble/hashes": "2.5.0",
+    "@noble/post-quantum": "0.8.0",
+    "@types/node": "22.20.7",
+    "typescript": "7.0.2"
+  }
+}
