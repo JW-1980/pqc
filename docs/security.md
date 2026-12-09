@@ -52,7 +52,8 @@ verifies.
    valid signature for the same message; the halves of two valid signatures on the same message
    can be recombined into a third; and the verifier **accepts high S**, so anyone can turn a valid
    signature into another by replacing the ECDSA `s` with `n − s` (the RFC's own test vector is
-   high-S, and RFC 10073 does not require low S). Never use signature bytes as a unique
+   high-S, and RFC 10073 does not require low S). This last one needs no private key: any third
+   party who sees a signature can make the second one (review L5-5). Never use signature bytes as a unique
    identifier, a deduplication key, a database key or a replay token; identify the signed
    *message* instead. Applications that need SUF-CMA should not use this signature.
 3. **Choose purpose labels per use**, in the form `<product>/<use>/v<n>`, one label per kind of
@@ -83,7 +84,13 @@ verifies.
    store them. Seal keys are `ML-KEM-1024 ek (1568) || P-384 point (97)`, signature keys
    `ML-DSA-87 pk (2592) || P-384 point (97)`; P-384 points are accepted only uncompressed. A key in
    the reverse order or with a compressed point is refused by the check, never silently converted.
-9. **Sign a digest manifest for large inputs.** `sign` already hashes the message with SHA-512
+9. **PHP: call only the public classes.** Use `Jw1980\Pqc\Pqc`, `PqcException` and `PqcError`;
+   never call anything under `Jw1980\Pqc\Internal\` (internal, unstable). No public PHP method
+   takes a randomness source; do not write the test-only static `MlKem1024P384::$testRandomness`
+   through scope binding or reflection in a product (a fixed or reused source destroys
+   confidentiality; review L5-4). Catch `PqcException`; `EnvironmentUnsupported` means the PHP
+   runtime failed the package's OpenSSL self-test and nothing was computed (review L5-2).
+10. **Sign a digest manifest for large inputs.** `sign` already hashes the message with SHA-512
    (RFC 10073); there is no streaming or prehash variant. For many or very large parts, sign a
    manifest of their SHA-256 digests with its own purpose and check each part against it.
 
@@ -146,15 +153,23 @@ A workspace that depends on `pqc` (for example `boekhouderv3`) does not use this
 3. **Not enable `hazmat`** outside `[dev-dependencies]` (rule 4 above).
 4. **Use a toolchain ≥ 1.88** (the `rust-version` of the pinned set; `sha2` 0.11.3 requires 1.88).
 
+A PHP project that installs `jw-1980/pqc` does not use `packages/php/composer.lock` either (review
+L5-6). `composer.json` pins `paragonie/pqcrypto_compat` `0.4.0` and `paragonie/sodium_compat` `2.6.3`
+exactly; keep those constraints, and compare the project's lock entries with
+`packages/php/composer.lock` (the tested commits are listed in `packages/php/README.md`,
+"Dependency versions"), because a moved tag or a new release would change unaudited cryptographic
+code. Run the package's test suite once on the deployment host's PHP and OpenSSL if they differ
+from the tested set (PHP 8.3–8.5, OpenSSL 3.0.13 and 3.5.9, with and without ext-sodium).
+
 ## Residual risks
 
 | Risk | Notes |
 |---|---|
 | **No external cryptographic review** | Neither this crate nor the design has been reviewed by an external cryptographer. A sceptical internal read-only review of the level-3 build took place on 9 December 2026 (findings F1–F15 in `status.md`); the level-5 rebuild has had no independent review yet. Neither is a substitute. |
 | **Unaudited backends** | `hpke` 0.15.2 (including its MLKEM1024-P384 implementation and combiner), `ml-kem` 0.3.7, `ml-dsa` 0.1.2, `p384` 0.14.0, `aes-gcm` 0.11.1 (RustCrypto) have had no published third-party audit known to this project. `ml-kem` 0.3.5–0.3.7 were all released on 8 December 2026 and rewrote NTT arithmetic: re-check its changelog before first production use. The advisory status is in `status.md`. |
-| **PHP: unaudited pure-PHP post-quantum code** | The PHP package encapsulates ML-KEM-1024 (`MLKem1024::encapsulateInternal`) and verifies ML-DSA-87 (`Compat::mldsa87_verify`) with `paragonie/pqcrypto_compat` 0.4.0, pure PHP, unaudited, with no constant-time claim. It handles no long-term private key, but ML-KEM encapsulation processes the ephemeral message `m` and the shared secret in PHP: a timing side channel there could reveal a sealed message's key to a co-located attacker. P-384 (point validation, ECDH, ECDSA verification) and AES-256-GCM run in OpenSSL 3. Every PHP result is checked against the core's vectors (exact bytes for seal and export). libsodium has no MLKEM1024-P384 or ML-DSA, so no native backend is available (FD §14 Q4). |
+| **PHP: unaudited pure-PHP post-quantum code** | The PHP package encapsulates ML-KEM-1024 (`MLKem1024::encapsulateInternal`) and verifies ML-DSA-87 (`Compat::mldsa87_verify`) with `paragonie/pqcrypto_compat` 0.4.0, pure PHP, unaudited, with no constant-time claim. It handles no long-term private key, but `seal` and `kemEncapsulateExport` process ephemeral secrets in PHP (review L5-3): the encapsulation randomness, the ML-KEM message `m` and `ss_PQ`, the ephemeral P-384 scalar (range-checked in PHP, used in OpenSSL) and `ss_T`, the combined shared secret, the HPKE key schedule outputs, the exported secret, and the caller's plaintext and aad. A timing side channel in the pure-PHP ML-KEM code could reveal `m`, the post-quantum half of one message's key, to a co-located attacker; the P-384 half then still protects that message at classical strength. Shared hosting with untrusted co-tenants is exactly that setting: seal elsewhere if this matters. The package refuses to run (`EnvironmentUnsupported`) when its OpenSSL self-test fails (OpenSSL older than 3, wrong P-384 or AES-GCM known answers, lax point validation). P-384 (point validation, ECDH, ECDSA verification) and AES-256-GCM run in OpenSSL 3. Every PHP result is checked against the core's vectors (exact bytes for seal and export). libsodium has no MLKEM1024-P384 or ML-DSA, so no native backend is available (FD §14 Q4). |
 | **WASM is not constant-time** | WebAssembly engines give no constant-time guarantees; JIT tiers may introduce timing differences. The crate forces portable (non-SIMD, non-assembly) backends through `--cfg` flags, which makes behaviour uniform, not constant-time. Treat in-browser private-key operations as exposed to timing side channels from same-origin or co-located code. No timing analysis of any backend was done. |
-| **Zeroisation is best effort** | The core wipes the secrets it owns (seeds, private keys, encapsulation randomness, signing randomness, opened plaintext) and enables the `zeroize` features of ml-kem and ml-dsa. Intermediates inside `hpke`, `p384`, `ml-kem` and `ml-dsa` were not reviewed for the level-5 path; the level-3 review found unwiped stack copies in x-wing and ml-dsa (`rnd`, `rho''`), and similar copies must be assumed. Copies the caller makes (for example through `as_bytes`, or JavaScript/PHP strings) are the caller's. |
+| **Zeroisation is best effort** | The core wipes the secrets it owns (seeds, private keys, encapsulation randomness, signing randomness, opened plaintext) and enables the `zeroize` features of ml-kem and ml-dsa. Intermediates inside `hpke`, `p384`, `ml-kem` and `ml-dsa` were not reviewed for the level-5 path; the level-3 review found unwiped stack copies in x-wing and ml-dsa (`rnd`, `rho''`), and similar copies must be assumed. Copies the caller makes (for example through `as_bytes`, or JavaScript/PHP strings) are the caller's. The PHP package wipes its own temporary strings with ext-sodium's native `sodium_memzero` when that extension is loaded and otherwise overwrites them in place; it never calls sodium_compat's polyfill, which always throws (review L5-1). |
 | **Portable backends everywhere** | The `.cargo/config.toml` flags select software backends on native targets too, trading speed for uniformity. They apply only when building inside this workspace. |
 | **Draft standards** | MLKEM1024-P384 (draft-irtf-cfrg-concrete-hybrid-kems-04 on draft-irtf-cfrg-hybrid-kems-12) and its HPKE KEM id `0x0051` (draft-ietf-hpke-pq-05) are drafts. The final RFCs may differ; a change would be a new suite id. RFC 10073 is published. |
 | **Advisory basis of D12** | The move away from X25519/Ed25519 rests on press and expert readings of NSA advisory PP-26-4956, whose text was not read; no attack on 256-bit curves has been published. P-384 is what the advisory still accepts, not a proven-secure choice. |

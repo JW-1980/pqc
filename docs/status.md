@@ -4,8 +4,9 @@
 
 - **No external cryptographic review** of the design or of any of the three implementations
   has taken place. The only review is a sceptical internal read-only review of the level-3 build
-  of 9 December 2026 (findings F1–F15 below); the level-5 rebuild of the same day (decision D12)
-  has had **no independent review**. Neither replaces an external one.
+  of 9 December 2026 (findings F1–F15 below) and a sceptical internal read-only review of the
+  level-5 rebuild of the same day (decision D12; findings L5-1 to L5-12 below). Neither replaces an
+  external one.
 - **The RustCrypto backends are unaudited**: `hpke` 0.15.2 (with its MLKEM1024-P384), `ml-kem`
   0.3.7, `ml-dsa` 0.1.2, `p384` 0.14.0 and `aes-gcm` 0.11.1 have no published third-party audit
   known to this project.
@@ -23,13 +24,13 @@ seen in the session named; everything else is under "Not run".
 | Rust core | `crates/pqc` | `seal`/`open` (suite `0x0002`: HPKE base mode, MLKEM1024-P384, HKDF-SHA384, AES-256-GCM), `sign`/`verify` (suite `0x0103`: RFC 10073 ML-DSA-87 + ECDSA P-384, SHA-512), key generation, `key_id`, `check_kem_public_key`/`check_sig_public_key`, shared-secret export (suite `0x0004`, HPKE exporter); retired suites `0x0001`, `0x0003`, `0x0101` give `UnsupportedSuite`; `hazmat` feature with deterministic variants for tests |
 | WebAssembly binding | `crates/pqc-wasm` | the core compiled to `wasm32-unknown-unknown` with `wasm-bindgen` 0.2.130 |
 | TypeScript package | `packages/js` (`@jw-1980/pqc`) | typed wrapper around the WebAssembly build; tests include independent oracles on `@noble/post-quantum` 0.8.0 (`ml_kem1024_p384`, ML-DSA-87) and `@noble/curves` 2.5.0 (P-384), test-only |
-| PHP package | `packages/php` (`jw-1980/pqc`) | public operations only (`seal`, `verify`, `keyId`, `checkKemPublicKey`, `checkSigPublicKey`, `kemEncapsulateExport`), installable from the root `composer.json`, independent of the Rust code: ML-KEM-1024 and ML-DSA-87 via `paragonie/pqcrypto_compat`, P-384 and AES-256-GCM via ext-openssl; own HPKE key schedule, combiner, strict DER parser. No libsodium, no native backend |
+| PHP package | `packages/php` (`jw-1980/pqc`) | public operations only (`seal`, `verify`, `keyId`, `checkKemPublicKey`, `checkSigPublicKey`, `kemEncapsulateExport`), installable from the root `composer.json`, independent of the Rust code: ML-KEM-1024 and ML-DSA-87 via `paragonie/pqcrypto_compat`, P-384 and AES-256-GCM via ext-openssl; own HPKE key schedule, combiner, strict DER parser; runtime self-test of the OpenSSL capabilities (`EnvironmentUnsupported`); ext-sodium optional (only its native `sodium_memzero`). No native post-quantum backend |
 | CLI | `crates/pqc-cli` | binary `pqc`: key generation (secrets written with mode 0600, never printed), public-key, check, key-id, seal, open (`--out` creates the plaintext file with mode 0600 and refuses an existing file unless `--force`; on Windows no ACL is set), sign, verify |
 | Contract vectors | `vectors/pqc-v2.json` (schema `pqc-vectors-v2`) | 226 cases (verify 57, open 42, kem_decapsulate_export 31, seal 24, check_kem_public_key 16, kem_encapsulate_export 16, check_sig_public_key 14, sig_public_key 12, kem_public_key 5, key_id 5, sign 4), generated only by `cargo run -p pqc --example gen-vectors`; `pqc-v1.json` removed |
 | Registry | `registry/suites.json` (schema `pqc-suites-v2`) | built, reserved and retired suites with sizes |
 | Third-party vectors | `vectors/third-party/` | draft-ietf-hpke-pq-05 Appendix A.6; RFC 10073 (`id-MLDSA87-ECDSA-P384-SHA512`); Wycheproof ML-KEM-1024, ML-DSA-87, ECDSA P-384/SHA-384, P-384 ECDH points (provenance and SHA-256 in each README) |
 | Checks | `tools/verify.sh` | every local check of all three packages (below); exits 2 ("INCOMPLETE") when a toolchain is missing |
-| CI | `.github/workflows/ci.yml` | runs `tools/verify.sh` on `ubuntu-latest` (result on GitHub: see the commit's check runs) |
+| CI | `.github/workflows/ci.yml` | job `verify`: `tools/verify.sh` on `ubuntu-latest`; job `php`: the PHP suite in the official `php:8.3-cli`, `php:8.4-cli` and `php:8.5-cli` images, each with and without ext-sodium (`tools/php-in-docker.sh`). Results on GitHub: see the commit's check runs |
 
 ## Run in this session (2026-12-09, level-5 rebuild)
 
@@ -126,6 +127,44 @@ seals byte for byte, open the core's seals, verify the core's signatures (which 
 signatures the core verifies; noble's DER decoding agreed with the core on every `verify/ecdsa-*`
 case.
 
+## Run after the level-5 review fixes (2026-12-09)
+
+Same environment as above, plus Docker 29.9.3 with the official images `php:8.3-cli` (PHP 8.3.37),
+`php:8.4-cli` (8.4.28) and `php:8.5-cli` (8.5.13), all with OpenSSL 3.5.9.
+
+`PQC_PHP_DOCKER_IMAGES="php:8.3-cli php:8.4-cli php:8.5-cli" tools/verify.sh`, finished
+2026-12-09 04:04Z: **exit 0, "verify.sh: all checks passed"**, nothing skipped. Rust: 36
+`test result: ok` lines over the three Rust runs, none failed (81 tests in the workspace-flags run;
+the CLI suite now has 8); feature sets identical for 43 crates; `cargo audit` clean (92 crates,
+1629 advisories). JavaScript: 279 passed, 0 failed, 0 skipped. PHP, `phpunit --fail-on-skipped`:
+**189 tests, 4011 assertions, OK** in each of seven environments — host PHP 8.3.6 / OpenSSL 3.0.13
+with ext-sodium, and PHP 8.3.37, 8.4.28 and 8.5.13 / OpenSSL 3.5.9 each with ext-sodium loaded and
+with it **not loaded** (the ini file of the shared extension removed; the script checks
+`extension_loaded('sodium')` before running).
+
+Evidence for the individual fixes:
+
+- **L5-1.** Before the fix, the unchanged suite in `php:8.3-cli` without ext-sodium gave 21 errors
+  (`SodiumException` from sodium_compat's `sodium_memzero` polyfill in every seal and export).
+  `RuntimeTest::testSealAndExportWorkWithTheSodiumCompatPolyfill` (subprocess with
+  `disable_functions=sodium_memzero`, the polyfill loaded and sodium_compat's own
+  `$disableFallbackForUnitTests` switch set) fails with the old `Wipe` (`SodiumException … not
+  implemented in sodium_compat`, exit 255) and passes with the new one. The real no-sodium runs
+  above pass.
+- **Found while doing so:** in the Docker images `zend.exception_ignore_args` is off (no
+  production php.ini), and the stack trace of a `verify` failure contained the message argument
+  (`ApiTest::testErrorMessagesContainNoInputBytes` failed there). Message, plaintext, aad and
+  shared-secret parameters are now `#[\SensitiveParameter]`; the test sets the ini to 0 itself.
+- **Found while doing so:** PHP 8.5 deprecates the `$key_length` argument of
+  `openssl_pkey_derive`; the suite failed on 8.5 (deprecation output). `P384::ecdh` no longer passes
+  it and checks the length itself.
+- **L5-2.** `RuntimeTest::testMissingCapabilityFailsClosed`: with `openssl_pkey_derive` disabled,
+  every operation except `keyId` throws `EnvironmentUnsupported`.
+- **L5-4.** `ApiTest::testNoPublicMethodAcceptsARandomnessSource` fails on the old
+  `Sealer::seal(callable $randomness, …)`. `ApiTest::testOutOfRangeScalarDrawIsRetried` now
+  exercises the PHP redraw (a zero scalar and an all-`ff` scalar are discarded).
+- **L5-7.** `cli::open_out_is_0600_and_not_overwritten_without_force`.
+
 ## Reported by the builder on 2026-12-09, not re-run for level 5
 
 - A browser check of the **level-3** TypeScript package, installed from its `npm pack` tarball, in
@@ -157,6 +196,26 @@ These findings concern the level-3 build. Where a finding's subject no longer ex
 | F14 | INFORMATIONAL | REPORTED | No sign-then-verify before a signature is returned. |
 | F15 | INFORMATIONAL | RESOLVED | `wasm_js` on non-JavaScript wasm hosts (fail-closed at instantiation) documented. |
 
+## Review findings (9 December 2026, level-5 build)
+
+Sceptical internal read-only review of commits `3e0ea17..1876ac9`. Verdict there: no CRITICAL; the
+Rust core, WebAssembly/TypeScript and the wire formats conform to the specifications.
+
+| # | Severity | Status | How / why |
+|---|---|---|---|
+| L5-1 | HIGH | RESOLVED | PHP `seal`/`kemEncapsulateExport` threw `SodiumException` without ext-sodium (sodium_compat's `sodium_memzero` polyfill always throws). `Wipe` now uses `sodium_memzero` only if ext-sodium is loaded and the function is internal; otherwise it overwrites in place. Test and real no-sodium runs above; README and FD corrected. |
+| L5-2 | MEDIUM | RESOLVED | CI job `php`: PHP 8.3/8.4/8.5 × with/without ext-sodium. Runtime self-test `Internal\Environment` (OpenSSL ≥ 3, P-384 known answers and point validation, ECDH, AES-256-GCM, SHA3-256, HMAC) fails closed with `EnvironmentUnsupported`. verify.sh stays the local gate and runs the same matrix when `PQC_PHP_DOCKER_IMAGES` is set. Not done: a deploy-host self-test command running the vectors (the test suite serves; `docs/security.md`). |
+| L5-3 | LOW | RESOLVED (docs) | The ephemeral secrets PHP handles are listed precisely in `packages/php/README.md`, `docs/security.md` and FD §7, with the co-tenant timing consequence. |
+| L5-4 | LOW | RESOLVED | No public method takes a randomness source any more; the deterministic path is a private static written only by `tests/Support/Seeded.php` through scope binding; rule 9 in `docs/security.md`. |
+| L5-5 | LOW | RESOLVED (docs) | Third-party malleability through high S stated in FD §4.2 and `docs/security.md` rule 2 and in the PHP README; no library change (rejecting high S would reject the RFC vector). |
+| L5-6 | LOW | RESOLVED | `paragonie/sodium_compat` pinned exactly (2.6.3) next to `pqcrypto_compat` 0.4.0 in both `composer.json`; lock policy and tested commits for dependents in `packages/php/README.md` and `docs/security.md`. A tag cannot be pinned to a commit in a Composer `require` without dev stability, so the commit check is the dependent's. |
+| L5-7 | LOW | RESOLVED | CLI `open --out` creates the file with mode 0600 and `create_new`; `--force` truncates and narrows the mode. No ACL on Windows (documented in `pqc help`). |
+| L5-8 | INFORMATIONAL | REPORTED | No third-party vector for export suite `0x0004`; the JS noble oracle has no export case. Not added in this round. |
+| L5-9 | INFORMATIONAL | REPORTED | `hpke` 0.15.2 cites older drafts than the repository; bytes agree on A.6 today. No action. |
+| L5-10 | INFORMATIONAL | REPORTED | Verification order differs (Rust ML-DSA first, PHP ECDSA first); documented in the PHP README; no result differs. |
+| L5-11 | INFORMATIONAL | RESOLVED (docs) | FD §4.3: `key_id` is SHA-256 (128-bit collision resistance), a lookup label, not proof of key identity. |
+| L5-12 | INFORMATIONAL | RESOLVED / REPORTED | PHP `mldsa87Verify` now catches `\Throwable` (an `\Error` from the pure-PHP verifier becomes `VerifyFailed`); no test can provoke such an `\Error`. The Rust panic on a 2⁻¹⁸⁹ event stays as documented. |
+
 ## Not run
 
 - **External cryptographic review**: none (see top). **Independent review of the level-5
@@ -172,8 +231,12 @@ These findings concern the level-3 build. Where a finding's subject no longer ex
   a test); the JS suite tests a failing `crypto.getRandomValues`. **PHP**: a failing
   `random_bytes` is not tested (only the error name).
 - **The P-384 scalar out-of-range path** (probability below 2⁻¹⁸⁹; core panics, PHP redraws): no
-  test reaches the core's panic; the PHP redraw is reachable only with a fixed randomness source.
+  test reaches the core's panic; the PHP redraw is tested with a test-only randomness source
+  (`ApiTest::testOutOfRangeScalarDrawIsRetried`).
 - **Wycheproof `mldsa_87_sign_noseed_test.json`**, ACVP/NIST vectors: not vendored.
-- **PHP on another OpenSSL than 3.0.13** (the DER and point checks rely partly on OpenSSL; see the
-  mutation table): not run.
+- **PHP on OpenSSL other than 3.0.13 and 3.5.9**, OpenSSL 1.1.1 or LibreSSL (refused by the
+  runtime self-test), or PHP on Windows/macOS: not run. The PHP mutation table above was run on
+  3.0.13 only.
+- **PHP without ext-sodium on a real shared host**: not run; the runs without ext-sodium are the
+  official Docker images above.
 - **The NSA advisory PP-26-4956 itself**: not read (FD D12).

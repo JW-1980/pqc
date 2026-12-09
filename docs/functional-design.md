@@ -76,7 +76,10 @@ product (§5); it is mandatory and may not be empty.
 
 Deterministic variants (`seal` and `kem_encapsulate_export` with caller-supplied encapsulation randomness, key
 generation from a seed) exist only for test vectors and are not exported by the WebAssembly or PHP packages,
-except key generation from a seed, which is how a stored key is loaded.
+except key generation from a seed, which is how a stored key is loaded. In PHP no public method of any class
+takes a randomness source (`ApiTest::testNoPublicMethodAcceptsARandomnessSource`); the tests reach the
+deterministic path only by writing a private static property through scope binding (`tests/Support/Seeded.php`,
+review L5-4).
 
 ## 4. Wire formats
 
@@ -148,7 +151,10 @@ M' = "CompositeAlgorithmSignatures2025" || "COMPSIG-MLDSA87-ECDSA-P384-SHA512" |
   **accepts high S**: RFC 10073 and X9.62 do not require low S, and the RFC's own test vector for this
   algorithm is high-S. Consequence: the composite is **not strongly unforgeable** (a valid signature can be
   turned into a second valid signature of the same message by replacing `s` with `n − s`; ML-DSA alone is
-  SUF-CMA, the composite is EUF-CMA). Never use signature bytes as identifiers (`security.md`).
+  SUF-CMA, the composite is EUF-CMA). This needs no private key: **any third party** holding a signature can
+  produce the second one (at level 3, with Ed25519's canonical `S`, only the signer could make a different
+  valid signature). Callers must never use signature bytes as unique identifiers, deduplication or database
+  keys or replay tokens (`security.md`, rule 2; review L5-5).
 - Verification accepts only if **both** verify.
 
 The message-representative construction and the strict DER and private-key parsers are the only
@@ -158,7 +164,10 @@ vectors and against Wycheproof (§9).
 ### 4.3 Keys
 
 Public keys travel as the raw bytes above, without a prefix; the context in which a key is stored says what
-it is. A key id is the SHA-256 of those bytes.
+it is. A key id is the SHA-256 of those bytes. SHA-256 gives 128-bit collision resistance, below the level-5
+target of the rest of the library (review L5-11); a collision only lets someone who builds both keys give two
+of their own keys one id, so a key id is a label for lookup, not a proof of key identity. Compare the full key
+where identity matters.
 
 **Seal public key layout (G12): `ML-KEM-1024 encapsulation key (1568) || P-384 point (97)`**, exactly as
 draft-irtf-cfrg-concrete-hybrid-kems-04 and draft-ietf-hpke-pq-05 define it. A key in the swapped layout has
@@ -211,6 +220,7 @@ The library has a deliberately small error set, and decryption does not say *why
 | `VerifyFailed` | either half of a signature does not verify, including a non-strict DER encoding and a P-384 key that is not a valid point |
 | `RandomnessUnavailable` | the operating system's random generator failed |
 | `InvalidLength` | a requested export secret length outside 16–64 (export operations only) |
+| `EnvironmentUnsupported` | **PHP package only**: the runtime fails the package's self-test of what it delegates to ext-openssl and ext-hash (OpenSSL 3 or later, P-384 known answers and point validation, AES-256-GCM, SHA3-256, HMAC-SHA-384/512); thrown by every PHP operation except `keyId`, before any input check (review L5-2) |
 
 There is no partial success, no warning result and no fallback.
 
@@ -257,7 +267,7 @@ tested in every binding.
 | A P-384 scalar out of range from the generator | Probability below 2⁻¹⁸⁹ per encapsulation. The Rust core then **panics** (it pre-draws exactly 80 bytes, and `hpke` 0.15.2 would draw more; the specification raises an exception too, draft-irtf-cfrg-concrete-hybrid-kems-04 §3.1.1); the PHP package draws again (at most four draws). Documented, not hidden; no vector can reach it. |
 | Signature malleability | The composite accepts high S (§4.2) and is therefore not strongly unforgeable. Callers must not use signature bytes as identifiers or for replay detection; use `key_id` and the message (`security.md`). |
 | Secrets left in memory | **Best effort only.** The Rust core wipes what it owns on drop: seeds and private keys (`Secret`), the encapsulation randomness and signing randomness, the opened plaintext; ml-kem and ml-dsa are built with their `zeroize` features. Intermediates inside the dependencies (`hpke`, `p384`, `ml-kem`, `ml-dsa`) were **not** reviewed for this release; the level-3 review found unwiped stack copies in x-wing and ml-dsa (review F7), and the same must be assumed for the level-5 path until it is reviewed. JavaScript and PHP callers hold copies the library cannot wipe; the PHP package overwrites its own ephemeral strings (`Wipe`) on a best-effort basis that PHP cannot guarantee. |
-| Timing leaks in pure JavaScript or PHP | Secret-key operations run only in the Rust core (native or WebAssembly). WebAssembly is better than JavaScript here but is not a constant-time guarantee; this residual risk is stated in `security.md`. The PHP package handles **ephemeral** secrets only (the ML-KEM message `m`, the ML-KEM and ECDH shared secrets, the HPKE key schedule), in pure PHP for ML-KEM-1024 and in OpenSSL for P-384 and AES-GCM. |
+| Timing leaks in pure JavaScript or PHP | Secret-key operations run only in the Rust core (native or WebAssembly). WebAssembly is better than JavaScript here but is not a constant-time guarantee; this residual risk is stated in `security.md`. The PHP package handles **no long-term private key, but ephemeral secrets** in every `seal` and `kemEncapsulateExport` (review L5-3): the 80 bytes of encapsulation randomness, the ML-KEM message `m` and `ss_PQ` (pure PHP, secret-dependent data flow), the ephemeral P-384 scalar (range check in PHP with `strcmp`; scalar multiplication and ECDH in OpenSSL) and `ss_T`, the combined shared secret, the HPKE key, nonce and exporter secret, the exported secret, and the caller's plaintext and aad. A co-located timing attacker could in principle recover `m` and so the post-quantum half of one message's key; the P-384 half still protects that message at classical strength. No timing analysis exists. |
 | Backend bug in an unaudited crate or package | Exact version pins of the direct dependencies and minimum versions (security floors) for the security-relevant transitive ones (`docs/security.md` "For dependent workspaces"); standard test vectors including negative ones (§9), among them the official HPKE-PQ vector for this exact ciphersuite and the RFC 10073 vector for this exact composite; independent test oracles that share only primitives with the code under test (the key schedule and combiner in the Rust tests, `@noble/*` in the JavaScript tests); and D9 so the backend can be replaced. **The PHP package's post-quantum halves are pure PHP from `paragonie/pqcrypto_compat` 0.4.0, which is unaudited** and makes no constant-time claim; it is used for public operations only (D6), and every PHP result is checked against the core's vectors. |
 | Crates compiled but not used | `hpke` 0.15.2 compiles `x-wing`, `curve25519-dalek`, `x25519-dalek`, `p256` and `p521` with the features this library needs (`mlkem`, `nistp`); none of them is reachable from the public API. They count for advisories (`cargo audit`) and build size; removing them needs a feature split in `hpke`. |
 | The KEM drafts are not yet RFCs | MLKEM1024-P384 (draft-irtf-cfrg-concrete-hybrid-kems-04, draft-irtf-cfrg-hybrid-kems-12) and its HPKE KEM id (draft-ietf-hpke-pq-05) may still change. The official A.6 vector and an independent implementation (`@noble/post-quantum` 0.8.0 `ml_kem1024_p384`) agree with the core today. A change of the final RFC would become a new suite id. |
@@ -271,7 +281,7 @@ tested in every binding.
 | Rust core `pqc` | `crates/pqc` | desktop, Android, servers in Rust, the two bindings below | yes |
 | WebAssembly binding | `crates/pqc-wasm` | built with `wasm-bindgen` for the browser | yes |
 | TypeScript `@jw-1980/pqc` | `packages/js` | typed wrapper around the WebAssembly build | yes (inside WebAssembly) |
-| PHP `jw-1980/pqc` | `packages/php` (installed from the repository root `composer.json`) | PHP 8.3+ (64-bit), `ext-openssl` (OpenSSL 3) and `ext-hash`, no FFI | **no**: `seal`, `verify`, `keyId`, `checkKemPublicKey`, `checkSigPublicKey`, `kemEncapsulateExport` |
+| PHP `jw-1980/pqc` | `packages/php` (installed from the repository root `composer.json`) | PHP 8.3+ (64-bit), `ext-openssl` (OpenSSL 3, checked by a self-test at first use) and `ext-hash`, no FFI; ext-sodium optional | **no**: `seal`, `verify`, `keyId`, `checkKemPublicKey`, `checkSigPublicKey`, `kemEncapsulateExport` |
 | CLI `pqc` | `crates/pqc-cli` | off-server key generation, signing and opening for products whose servers must not hold private keys (Q2); scripts and operators | yes (native) |
 
 **Consuming the packages (G1, G2, G11).**
@@ -291,10 +301,14 @@ tested in every binding.
   from the root, the package lives in `packages/js`).
 - *PHP*: a Composer `vcs` repository pointing at the GitHub repository and `"jw-1980/pqc": "^0.1"`. The root
   `composer.json` maps the autoloader to `packages/php/src`. It requires `paragonie/pqcrypto_compat` 0.4.0
-  (pure-PHP ML-KEM-1024 and ML-DSA-87; it pulls in `paragonie/sodium_compat` `^2`, which this package does not
-  call) and `ext-openssl` for P-384 and AES-256-GCM. **libsodium is no longer used**: libsodium and PHP 8.6
-  offer X-Wing but not MLKEM1024-P384, so since D12 there is no native PHP backend for the post-quantum half
-  (§14).
+  (pure-PHP ML-KEM-1024 and ML-DSA-87) and `paragonie/sodium_compat` 2.6.3 (a dependency of pqcrypto_compat),
+  both pinned exactly, and `ext-openssl` for P-384 and AES-256-GCM. A dependent does not get this repository's
+  `composer.lock`: it compares its lock entries with `packages/php/composer.lock` and keeps the exact pins
+  (`packages/php/README.md`, review L5-6). **libsodium is not a backend**: libsodium and PHP 8.6 offer X-Wing
+  but not MLKEM1024-P384, so since D12 there is no native PHP backend for the post-quantum half (§14).
+  ext-sodium is optional: when loaded, only its native `sodium_memzero` is used, for wiping; without it the
+  package overwrites temporary secrets itself and never calls sodium_compat's always-throwing `sodium_memzero`
+  polyfill (review L5-1). CI tests PHP 8.3, 8.4 and 8.5, each with and without ext-sodium.
 
 ## 9. Evidence required before anything is called done
 

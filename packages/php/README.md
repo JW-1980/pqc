@@ -38,15 +38,41 @@ servers that run PHP only store ciphertext and check signatures. So there is **n
   `sodium_crypto_kem_*` functions of PHP 8.6) implement X-Wing, not MLKEM1024-P384, and no PHP
   version ships ML-DSA. The package is checked against the Rust core on every contract vector,
   byte for byte for `seal` and `kemEncapsulateExport`, and against Wycheproof (below).
-- **Ephemeral secrets in pure PHP.** `verify` handles only public data. `seal` and
-  `kemEncapsulateExport` handle the ephemeral ML-KEM message `m`, the ML-KEM shared secret and the
-  HPKE key schedule in PHP (the P-384 ephemeral key, ECDH and AES-GCM run in OpenSSL). A timing
-  leak can at worst expose that one message or secret, to an attacker who can time this one call
-  precisely. The package overwrites its own temporary strings (`Internal/Wipe.php`), which PHP
-  cannot guarantee (copy-on-write, the engine's allocator).
+- **No long-term private keys, but ephemeral secrets in PHP.** `verify`, `keyId` and the two
+  checks handle only public data. `seal` and `kemEncapsulateExport` handle, per call, these
+  secrets as PHP strings: the 80 bytes of encapsulation randomness; the ML-KEM message `m` and the
+  ML-KEM shared secret `ss_PQ` (computed in pure PHP by pqcrypto_compat, with secret-dependent
+  data flow); the ephemeral P-384 scalar (range-checked in PHP with `strcmp`, then handed to
+  OpenSSL, which does the scalar multiplication and ECDH) and the ECDH secret `ss_T`; the combined
+  shared secret; the HPKE key, base nonce and exporter secret; the exported secret; and the
+  plaintext and aad given by the caller. A co-located attacker who can time these calls precisely
+  could in principle recover `m`, the post-quantum half of one message's key; the P-384 half then
+  still protects that message, at classical strength only. No timing analysis exists. Callers who
+  share a host with untrusted tenants should seal elsewhere or accept this risk. The package
+  overwrites its own temporary strings (`Internal/Wipe.php`: the native `sodium_memzero` when
+  ext-sodium is loaded, otherwise an in-place overwrite), which PHP cannot guarantee
+  (copy-on-write, the engine's allocator, copies inside pqcrypto_compat and OpenSSL).
 - **OpenSSL accepts more point encodings than the contract.** OpenSSL 3 decodes compressed and
   hybrid P-384 points; this package checks the length and the `0x04` tag itself before it hands a
   point to OpenSSL, which then checks the coordinates and the curve equation.
+- **Signatures are malleable by anyone.** `verify` accepts high S (RFC 10073 does not require low
+  S; the RFC's own vector is high-S), so anyone, not only the signer, can turn a valid signature
+  into a second valid one for the same message. Never use signature bytes as a unique id, a
+  deduplication or database key or a replay token; identify the signed message (`docs/security.md`,
+  rule 2).
+
+## Rules for callers
+
+- Call only `Jw1980\Pqc\Pqc`, `PqcException` and `PqcError`. Everything under
+  `Jw1980\Pqc\Internal\` is internal (`@internal`), may change in any release and must not be
+  called. No public method takes a randomness source: encapsulation randomness always comes from
+  `random_bytes`, and the deterministic path the tests use (`tests/Support/Seeded.php`) is reachable
+  only by writing a private static property through scope binding; never do that in a product
+  (a fixed or reused randomness source destroys confidentiality).
+- The message, plaintext and aad parameters are `#[\SensitiveParameter]`, so they do not appear in
+  stack traces even with `zend.exception_ignore_args = 0`; keys and signatures (public data) do.
+- Treat `seal`'s arguments carefully: swapping `$aad` and `$plaintext` puts the secret in the
+  unencrypted slot.
 
 ## Usage
 
@@ -80,15 +106,41 @@ which inputs are checked are those of the Rust core (`vectors/README.md`, *Error
 | `checkKemPublicKey` / `checkSigPublicKey` | length → content (both `InvalidKey`) |
 | `keyId` | length (`InvalidKey`) |
 
+`EnvironmentUnsupported` (PHP only) is thrown by every operation except `keyId`, before any input
+check, when the runtime self-test fails (see "Requirements").
 `RandomnessUnavailable` is thrown when `random_bytes` fails; all key checks run before any
 randomness is drawn, as in the core. For large payloads, seal a random 32-byte content key and
 encrypt the payload symmetrically yourself (the library does not define that outer format).
 
 ## Requirements
 
-PHP ^8.3, 64-bit, **ext-openssl** (OpenSSL 3; developed with OpenSSL 3.0.13) and ext-hash. No
-FFI, no other extension: works on shared hosting. ext-sodium is **not** used any more;
-`paragonie/sodium_compat` is still installed as a dependency of `pqcrypto_compat` but not called.
+PHP ^8.3, 64-bit, **ext-openssl** (OpenSSL 3 or later) and ext-hash. No FFI, no other extension:
+ext-sodium is **optional**. If it is loaded, its native `sodium_memzero` wipes temporary secrets;
+if not, the package overwrites them itself. `paragonie/sodium_compat` is installed as a
+dependency of `pqcrypto_compat`; without ext-sodium its autoloader defines a user-land
+`sodium_memzero` that always throws, which this package recognises and never calls (review L5-1;
+`tests/RuntimeTest.php`). No other sodium_compat function is on any code path of this package.
+
+**Runtime self-test.** At the first operation that needs OpenSSL, the package checks, once per
+process, what it delegates (`src/Internal/Environment.php`): OpenSSL 3 or later; P-384 known
+answers for the scalars 1 and n − 1 and for ECDH; refusal of an off-curve point and of a point
+with x = p; AES-256-GCM, SHA3-256 and HMAC-SHA-384/512 known answers. If any check fails, every
+operation except `keyId` throws `PqcException` with `EnvironmentUnsupported`, before it looks at
+its input, and keeps doing so (fail closed). `Environment::problem()` (internal) names the failed
+check for diagnosis.
+
+**Tested on** (2026-12-09): PHP 8.3.6 with OpenSSL 3.0.13 (Ubuntu, ext-sodium loaded); PHP 8.3.37,
+8.4.28 and 8.5.13 with OpenSSL 3.5.9 (official `php:*-cli` Docker images), each **with and
+without ext-sodium**. CI runs the same six combinations (`.github/workflows/ci.yml`, job `php`).
+Not tested: OpenSSL 1.1.1 and LibreSSL (refused by the self-test), other operating systems.
+
+**Dependency versions.** `composer.json` pins `paragonie/pqcrypto_compat` to `0.4.0` and
+`paragonie/sodium_compat` to `2.6.3` exactly (the versions tested here). A dependent project does
+not use this repository's `composer.lock`; after installing, compare its lock entries with
+`packages/php/composer.lock` (`pqcrypto_compat` 0.4.0 resolved to commit
+`7df98ed6e8c78b7847069538dbcba3795c443882`, `sodium_compat` 2.6.3 to
+`0e7aada5530964b77c8cb970d97a16dc834651ba`), and do not loosen these two constraints: a moved tag
+or a new release changes unaudited cryptographic code without any change here.
 
 ### Performance
 
@@ -146,7 +198,8 @@ vendor/bin/phpunit
 
 Suites: `vectors` (all applicable cases of `vectors/pqc-v2.json` and the registry), `api`
 (including `HpkePqTest`: draft-ietf-hpke-pq-05 Appendix A.6 and the combiner's binding of every
-input), `wycheproof` (ML-DSA-87 verify, ML-KEM-1024
+input, and `RuntimeTest`: wiping with sodium_compat's throwing polyfill in place, and the
+fail-closed self-test with an OpenSSL function disabled, both in a subprocess of the same PHP), `wycheproof` (ML-DSA-87 verify, ML-KEM-1024
 encapsulation keys and known answers, ECDSA P-384/SHA-384 through the strict DER parser and
 OpenSSL, P-384 ECDH points, including all negative cases), `interop` (against the Rust core;
 skipped with a reason if the helper is not built; `PQC_INTEROP_BIN` overrides its path).
