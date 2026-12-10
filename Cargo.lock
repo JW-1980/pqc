@@ -563,6 +563,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqc-verify"
+version = "0.1.0"
+dependencies = [
+ "ml-dsa",
+]
+
+[[package]]
 name = "pqc-wasm"
 version = "0.1.0"
 dependencies = [
