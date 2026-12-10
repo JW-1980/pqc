@@ -1,0 +1,11 @@
+[package]
+name = "pqc-verify"
+version = "0.1.0"
+description = "ML-DSA verification for WebAuthn/COSE algorithm ids -48/-49/-50 (RFC 9964), native and wasm"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+ml-dsa = { version = "=0.1.2", default-features = false }
