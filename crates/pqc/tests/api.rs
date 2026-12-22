@@ -11,11 +11,16 @@ const KEM_SEED: [u8; 32] = [0x11; 32];
 /// Index of the first ECDSA byte in a signature: suite id (2) + ML-DSA-87 signature (4627).
 const ML_END: usize = 2 + MLDSA87_SIGNATURE_LEN;
 
-/// A 96-byte composite private key: ML-DSA-87 seed || RFC 5915 ECPrivateKey (RFC 10073 §5.2).
+/// A 114-byte composite private key: ML-DSA-87 seed || RFC 5915 ECPrivateKey (RFC 10073 §4).
+/// The P-521 scalar is `scalar` in every byte, except that the top byte (which holds 1 bit of
+/// the 521) is `scalar & 1`: 0 gives zero (invalid), 0xff gives 0x01ff..ff above n (invalid),
+/// 0xfe and the other test values give a valid scalar below n.
 fn sig_key_from(seed: u8, scalar: u8) -> Vec<u8> {
-    let prefix = [0x30, 0x3e, 0x02, 0x01, 0x01, 0x04, 0x30];
-    let suffix = [0xa0, 0x07, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22];
-    [&[seed; 32][..], &prefix, &[scalar; 48], &suffix].concat()
+    let prefix = [0x30, 0x50, 0x02, 0x01, 0x01, 0x04, 0x42];
+    let suffix = [0xa0, 0x07, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x23];
+    let mut s = [scalar; 66];
+    s[0] = scalar & 1;
+    [&[seed; 32][..], &prefix, &s, &suffix].concat()
 }
 
 fn kem_pk() -> Vec<u8> {
@@ -264,11 +269,11 @@ fn sign_and_key_errors() {
         sign(&sig_key(), "pqc/é".as_bytes(), b"m"),
         Err(Error::InvalidPurpose)
     );
-    assert_eq!(sign(&sig_key()[..95], P, b"m"), Err(Error::InvalidKey));
-    assert_eq!(sign(&[0; 97], P, b"m"), Err(Error::InvalidKey));
-    assert_eq!(sign(&[0; 96], P, b"m"), Err(Error::InvalidKey));
-    assert_eq!(sig_public_key(&[0; 95]), Err(Error::InvalidKey));
-    assert_eq!(sig_public_key(&[0; 96]), Err(Error::InvalidKey));
+    assert_eq!(sign(&sig_key()[..113], P, b"m"), Err(Error::InvalidKey));
+    assert_eq!(sign(&[0; 115], P, b"m"), Err(Error::InvalidKey));
+    assert_eq!(sign(&[0; 114], P, b"m"), Err(Error::InvalidKey));
+    assert_eq!(sig_public_key(&[0; 113]), Err(Error::InvalidKey));
+    assert_eq!(sig_public_key(&[0; 114]), Err(Error::InvalidKey));
     // The ECDSA scalar must be in [1, n-1].
     assert_eq!(sig_public_key(&sig_key_from(1, 0)), Err(Error::InvalidKey));
     assert_eq!(
@@ -285,11 +290,13 @@ fn verify_errors_in_order() {
     let sig = sign(&sig_key(), P, b"m").unwrap();
     let pk = sig_pk();
     assert_eq!(verify(&pk, b"", b"m", &sig), Err(Error::InvalidPurpose));
-    assert_eq!(verify(&pk[..2688], P, b"m", &sig), Err(Error::InvalidKey));
+    assert_eq!(verify(&pk[..2724], P, b"m", &sig), Err(Error::InvalidKey));
     assert_eq!(verify(&kem_pk(), P, b"m", &sig), Err(Error::InvalidKey));
     assert_eq!(verify(&pk, P, b"m", &[]), Err(Error::Malformed));
     assert_eq!(verify(&pk, P, b"m", &sig[..1]), Err(Error::Malformed));
-    for suite in [0x0000, 0x0001, 0x0002, 0x0100, 0x0101, 0x0102, 0xffff] {
+    for suite in [
+        0x0000, 0x0001, 0x0002, 0x0004, 0x0100, 0x0101, 0x0102, 0x0103, 0x0105, 0xffff,
+    ] {
         assert_eq!(
             verify(&pk, P, b"m", &with_suite(&sig, suite)),
             Err(Error::UnsupportedSuite)
@@ -307,9 +314,16 @@ fn verify_errors_in_order() {
             "cut {cut}"
         );
     }
+    // One trailing byte: trailing data after the DER (VerifyFailed), or already past the
+    // maximum length of 4768 when the signature had the maximum length (Malformed).
+    let expected = if sig.len() == SIG_SIGNATURE_MAX_LEN {
+        Error::Malformed
+    } else {
+        Error::VerifyFailed
+    };
     assert_eq!(
         verify(&pk, P, b"m", &[sig.as_slice(), &[0]].concat()),
-        Err(Error::VerifyFailed)
+        Err(expected)
     );
     let padded = [
         sig.as_slice(),
@@ -350,8 +364,8 @@ fn verify_flipped_bytes_in_every_field() {
             "byte {i}"
         );
     }
-    // Public-key field flips: ML-DSA part and P-384 part (tag, x, y).
-    for i in [0, 1000, 2591, 2592, 2593, 2640, 2688] {
+    // Public-key field flips: ML-DSA part and P-521 part (tag, x, y).
+    for i in [0, 1000, 2591, 2592, 2593, 2640, 2724] {
         let mut bad = pk.clone();
         bad[i] ^= 0x01;
         assert_eq!(
@@ -398,11 +412,11 @@ fn verify_rejects_one_valid_half_in_both_orders() {
 }
 
 #[test]
-fn verify_rejects_p384_key_that_is_not_a_point() {
+fn verify_rejects_p521_key_that_is_not_a_point() {
     let sig = sign(&sig_key(), P, b"m").unwrap();
     let mut pk = sig_pk();
-    // x = y = 2^384 - 1: both coordinates exceed p.
-    pk[2593..].copy_from_slice(&[0xff; 96]);
+    // x = y = 2^528 - 1: both coordinates exceed p = 2^521 - 1.
+    pk[2593..].copy_from_slice(&[0xff; 132]);
     assert_eq!(verify(&pk, P, b"m", &sig), Err(Error::VerifyFailed));
     assert_eq!(pqc::check_sig_public_key(&pk), Err(Error::InvalidKey));
 }
@@ -435,6 +449,9 @@ fn key_id_rules() {
     // The retired level-3 sizes.
     assert_eq!(key_id(&[0; 1216]), Err(Error::InvalidKey));
     assert_eq!(key_id(&[0; 1984]), Err(Error::InvalidKey));
+    // The retired P-384 signature key size.
+    assert_eq!(key_id(&[0; 2689]), Err(Error::InvalidKey));
+    assert_eq!(key_id(&[0; 2725]).map(|_| ()), Ok(()));
     assert_eq!(key_id(&[0; 32]), Err(Error::InvalidKey));
 }
 
@@ -446,7 +463,7 @@ fn secrets_are_redacted_in_debug() {
     assert_eq!(text, "Secret<32>(..)");
     let (sk, _) = sig_generate().unwrap();
     assert!(!format!("{sk:?}").contains(&format!("{:?}", sk.as_bytes())));
-    assert_eq!(format!("{sk:?}"), "Secret<96>(..)");
+    assert_eq!(format!("{sk:?}"), "Secret<114>(..)");
 }
 
 #[test]

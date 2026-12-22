@@ -51,14 +51,15 @@ fn suite_list_matches_design() {
         ("0x0004", "built"),
         ("0x0101", "retired"),
         ("0x0102", "reserved"),
-        ("0x0103", "built"),
+        ("0x0103", "retired"),
+        ("0x0104", "built"),
     ];
     assert_eq!(list, expected.map(|(a, b)| (a.to_string(), b.to_string())));
     assert_eq!(id(SEAL_SUITE_ID), "0x0002");
     assert_eq!(id(EXPORT_SUITE_ID), "0x0004");
-    assert_eq!(id(SIG_SUITE_ID), "0x0103");
+    assert_eq!(id(SIG_SUITE_ID), "0x0104");
     let retired: Vec<String> = RETIRED_SUITE_IDS.iter().map(|&v| id(v)).collect();
-    assert_eq!(retired, ["0x0001", "0x0003", "0x0101"]);
+    assert_eq!(retired, ["0x0001", "0x0003", "0x0101", "0x0103"]);
 }
 
 #[test]
@@ -110,8 +111,8 @@ fn signature_suite_constants() {
     let c = &s["components"];
     assert_eq!(c["prefix"].as_str().unwrap().as_bytes(), COMPOSITE_PREFIX);
     assert_eq!(c["label"].as_str().unwrap().as_bytes(), COMPOSITE_LABEL);
-    assert_eq!(c["oid"], "1.3.6.1.5.5.7.6.49");
-    assert_eq!(c["algorithm"], "id-MLDSA87-ECDSA-P384-SHA512");
+    assert_eq!(c["oid"], "1.3.6.1.5.5.7.6.54");
+    assert_eq!(c["algorithm"], "id-MLDSA87-ECDSA-P521-SHA512");
     assert_eq!(c["prehash"], "SHA-512");
     assert_eq!(size(&s, "private_key"), SIG_PRIVATE_KEY_LEN);
     assert_eq!(
@@ -121,9 +122,9 @@ fn signature_suite_constants() {
     assert_eq!(size(&s, "private_key_ecdsa_der"), ECDSA_PRIVATE_KEY_DER_LEN);
     assert_eq!(size(&s, "public_key"), SIG_PUBLIC_KEY_LEN);
     assert_eq!(size(&s, "public_key_mldsa87"), MLDSA87_PUBLIC_KEY_LEN);
-    assert_eq!(size(&s, "public_key_p384"), P384_POINT_LEN);
+    assert_eq!(size(&s, "public_key_p521"), P521_POINT_LEN);
     assert_eq!(
-        size(&s, "public_key_mldsa87") + size(&s, "public_key_p384"),
+        size(&s, "public_key_mldsa87") + size(&s, "public_key_p521"),
         SIG_PUBLIC_KEY_LEN
     );
     assert_eq!(size(&s, "signature_min"), SIG_SIGNATURE_MIN_LEN);
@@ -135,6 +136,11 @@ fn signature_suite_constants() {
         SIG_SIGNATURE_MAX_LEN,
         SUITE_ID_LEN + MLDSA87_SIGNATURE_LEN + ECDSA_SIGNATURE_MAX_LEN
     );
+    // RFC 10073 Appendix A, Table 6, `id-MLDSA87-ECDSA-P521-SHA512`: public key 2725, private
+    // key 114, signature 4766 (a maximum; the suite id adds two bytes on the wire).
+    assert_eq!(SIG_PUBLIC_KEY_LEN, 2725);
+    assert_eq!(SIG_PRIVATE_KEY_LEN, 114);
+    assert_eq!(SIG_SIGNATURE_MAX_LEN - SUITE_ID_LEN, 4766);
 
     let (sk, pk) = pqc::sig_generate().unwrap();
     assert_eq!(pk.len(), SIG_PUBLIC_KEY_LEN);
@@ -190,7 +196,7 @@ fn reserved_and_retired_suites_are_refused() {
             Err(pqc::Error::UnsupportedSuite)
         );
     }
-    assert_eq!(refused, 4);
+    assert_eq!(refused, 5);
 }
 
 #[test]

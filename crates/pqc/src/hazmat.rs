@@ -44,14 +44,14 @@ pub fn kem_encapsulate_export_with_encap_seed(
 }
 
 /// [`crate::sign`] with the deterministic variant of ML-DSA-87 (FIPS 204 Algorithm 2 with
-/// `rnd` = 32 zero bytes) and plain RFC 6979 §3.2 ECDSA nonces (no extra input). The ECDSA
+/// `rnd` = 32 zero bytes) and plain RFC 6979 §3.2 ECDSA nonces (P-521, SHA-512) (no extra input). The ECDSA
 /// signature is normalised to low S, as in [`crate::sign`].
 pub fn sign_deterministic(
     private: &[u8],
     purpose: &[u8],
     message: &[u8],
 ) -> Result<Vec<u8>, Error> {
-    use p384::ecdsa::signature::hazmat::PrehashSigner as _;
+    use p521::ecdsa::signature::hazmat::PrehashSigner as _;
     let m_prime = sig::prepare_sign(private, purpose, message)?;
     sig::sign_prepared(
         private,
@@ -75,11 +75,11 @@ pub fn message_representative(purpose: &[u8], message: &[u8]) -> Result<Vec<u8>,
     ))
 }
 
-/// The ECDSA component of [`crate::verify`] on its own: ECDSA P-384 with SHA-384 over
-/// `message`, a 97-byte uncompressed SEC1 public key and the same strict DER rules (RFC 10073
+/// The ECDSA component of [`crate::verify`] on its own: ECDSA P-521 with SHA-512 over
+/// `message`, a 133-byte uncompressed SEC1 public key and the same strict DER rules (RFC 10073
 /// §3.3, RFC 5480 §2.2.3; high S accepted). For running ECDSA test vectors (Wycheproof)
 /// against exactly the code [`crate::verify`] uses; every failure is `VerifyFailed`.
-pub fn ecdsa_p384_sha384_verify(
+pub fn ecdsa_p521_sha512_verify(
     public_key: &[u8],
     message: &[u8],
     der_signature: &[u8],

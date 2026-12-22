@@ -26,11 +26,16 @@ const MLDSA_PK: usize = 2592;
 const MLDSA_SIG: usize = 4627;
 const POINT: usize = 97;
 const ENC: usize = MLKEM_CT + POINT;
+/// Length of an uncompressed P-521 point and of a P-521 scalar (signature suite 0x0104).
+const POINT521: usize = 133;
+const SCALAR521: usize = 66;
 
 /// The P-384 field prime p.
 const P384_P: &str = "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff";
-/// The P-384 group order n.
-const P384_N: &str = "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973";
+/// The P-521 field prime p = 2^521 - 1 (66 bytes).
+const P521_P: &str = "01ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
+/// The P-521 group order n (66 bytes).
+const P521_N: &str = "01fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffa51868783bf2f966b7fcc0148f709a5d03bb5c9b8899c47aebb6fb71e91386409";
 
 fn h(bytes: &[u8]) -> String {
     hex::encode(bytes)
@@ -113,16 +118,33 @@ pub fn modulus_failing_public_key(valid: &[u8]) -> Vec<u8> {
 // ---- P-384 point encodings --------------------------------------------------------------
 
 /// 97-byte strings that are not an uncompressed SEC1 encoding of a P-384 curve point, built
-/// from the valid point `valid`. Every one is refused by the public-key checks, by `seal` and
-/// `verify` as part of a key, and by `open` as the P-384 part of `enc`.
+/// from the valid point `valid`. Every one is refused by the public-key checks and by `seal` as
+/// part of a key, and by `open` as the P-384 part of `enc`.
 pub fn p384_bad_points(valid: &[u8]) -> Vec<(&'static str, String, Vec<u8>)> {
-    assert_eq!((valid.len(), valid[0]), (POINT, 0x04));
-    let p = hex::decode(P384_P).unwrap();
-    let (x, y) = (&valid[1..49], &valid[49..]);
+    bad_points(valid, P384_P, "ecdh_secp384r1_ecpoint_test.json", POINT)
+}
+
+/// The same for a 133-byte P-521 point of a signature public key (suite 0x0104).
+pub fn p521_bad_points(valid: &[u8]) -> Vec<(&'static str, String, Vec<u8>)> {
+    bad_points(valid, P521_P, "ecdh_secp521r1_ecpoint_test.json", POINT521)
+}
+
+fn bad_points(
+    valid: &[u8],
+    p_hex: &str,
+    wycheproof: &str,
+    point_len: usize,
+) -> Vec<(&'static str, String, Vec<u8>)> {
+    assert_eq!((valid.len(), valid[0]), (point_len, 0x04));
+    let coord = (point_len - 1) / 2;
+    let p = hex::decode(p_hex).unwrap();
+    assert_eq!(p.len(), coord);
+    let (x, y) = (&valid[1..1 + coord], &valid[1 + coord..]);
     let mut off_curve = valid.to_vec();
-    off_curve[96] ^= 0x01;
-    let hybrid_tag = 0x06 | (y[47] & 1);
-    let invalid_curve = wycheproof_invalid_curve_point();
+    off_curve[point_len - 1] ^= 0x01;
+    let hybrid_tag = 0x06 | (y[coord - 1] & 1);
+    let invalid_curve = wycheproof_invalid_curve_point(wycheproof);
+    assert_eq!(invalid_curve.len(), point_len);
     vec![
         (
             "off-curve",
@@ -142,16 +164,16 @@ pub fn p384_bad_points(valid: &[u8]) -> Vec<(&'static str, String, Vec<u8>)> {
         (
             "zero-coordinates",
             "tag 0x04 with x = y = 0, which some libraries use to stand for the point at infinity; not a curve point".to_string(),
-            [&[0x04u8][..], &[0u8; 96]].concat(),
+            [&[0x04u8][..], &vec![0u8; 2 * coord]].concat(),
         ),
         (
             "tag-0x00",
-            "97 zero bytes: the point at infinity is the single byte 0x00 in SEC1 and is never a valid key".to_string(),
-            vec![0u8; POINT],
+            format!("{point_len} zero bytes: the point at infinity is the single byte 0x00 in SEC1 and is never a valid key"),
+            vec![0u8; point_len],
         ),
         (
             "tag-0x02",
-            "compressed-point tag 0x02 with 96 bytes after it: only uncompressed points are accepted".to_string(),
+            format!("compressed-point tag 0x02 with {} bytes after it: only uncompressed points are accepted", 2 * coord),
             [&[0x02u8][..], x, y].concat(),
         ),
         (
@@ -163,15 +185,16 @@ pub fn p384_bad_points(valid: &[u8]) -> Vec<(&'static str, String, Vec<u8>)> {
         ),
         (
             "invalid-curve",
-            "a point of another curve (Wycheproof ecdh_secp384r1_ecpoint_test.json, first InvalidCurveAttack case)".to_string(),
+            format!("a point of another curve (Wycheproof {wycheproof}, first InvalidCurveAttack case)"),
             invalid_curve,
         ),
     ]
 }
 
-fn wycheproof_invalid_curve_point() -> Vec<u8> {
+fn wycheproof_invalid_curve_point(name: &str) -> Vec<u8> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../vectors/third-party/wycheproof/ecdh_secp384r1_ecpoint_test.json");
+        .join("../../vectors/third-party/wycheproof")
+        .join(name);
     let file: Value =
         serde_json::from_str(&std::fs::read_to_string(path).expect("wycheproof file"))
             .expect("json");
@@ -195,7 +218,7 @@ pub fn with_kem_point(pk: &[u8], point: &[u8]) -> Vec<u8> {
     [&pk[..MLKEM_EK], point].concat()
 }
 
-/// The P-384 part of a signature public key replaced by `point`.
+/// The P-521 part of a signature public key replaced by `point`.
 pub fn with_sig_point(pk: &[u8], point: &[u8]) -> Vec<u8> {
     [&pk[..MLDSA_PK], point].concat()
 }
@@ -207,33 +230,60 @@ pub fn with_enc_point(frame: &[u8], point: &[u8]) -> Vec<u8> {
 
 // ---- signature private keys -----------------------------------------------------------
 
-const EC_PREFIX: [u8; 7] = [0x30, 0x3e, 0x02, 0x01, 0x01, 0x04, 0x30];
-const EC_SUFFIX: [u8; 9] = [0xa0, 0x07, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22];
+const EC_PREFIX: [u8; 7] = [0x30, 0x50, 0x02, 0x01, 0x01, 0x04, 0x42];
+const EC_SUFFIX: [u8; 9] = [0xa0, 0x07, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x23];
 
-/// A 96-byte composite private key: ML-DSA-87 seed || RFC 5915 ECPrivateKey (RFC 10073 §5.2).
+/// A 114-byte composite private key: ML-DSA-87 seed || RFC 5915 ECPrivateKey (RFC 10073 §4).
 pub fn sig_private(ml_seed: &[u8], scalar: &[u8]) -> Vec<u8> {
-    assert_eq!((ml_seed.len(), scalar.len()), (32, 48));
+    assert_eq!((ml_seed.len(), scalar.len()), (32, SCALAR521));
     [ml_seed, &EC_PREFIX, scalar, &EC_SUFFIX].concat()
+}
+
+/// A P-521 scalar of 66 bytes from a pattern; the top byte keeps only its lowest bit, so the
+/// value (below 2^521) is below the group order n = 0x01ff...
+fn scalar521(start: u8) -> Vec<u8> {
+    let mut v = pattern(SCALAR521, start);
+    v[0] &= 0x01;
+    v
 }
 
 // ---- ECDSA DER helpers ----------------------------------------------------------------
 
 fn der_tlv(tag: u8, content: &[u8]) -> Vec<u8> {
-    assert!(content.len() < 0x80);
-    [&[tag, content.len() as u8][..], content].concat()
+    let len = if content.len() < 0x80 {
+        vec![content.len() as u8]
+    } else {
+        assert!(content.len() < 0x100);
+        vec![0x81, content.len() as u8]
+    };
+    [&[tag][..], &len, content].concat()
 }
 
-/// (r content, s content) of a short-form DER Ecdsa-Sig-Value.
+/// Length field at `der[at..]` (short form or `0x81 L`): (length, field size).
+fn der_len(der: &[u8], at: usize) -> (usize, usize) {
+    if der[at] < 0x80 {
+        (der[at] as usize, 1)
+    } else {
+        assert_eq!(der[at], 0x81);
+        (der[at + 1] as usize, 2)
+    }
+}
+
+/// (r content, s content) of a DER Ecdsa-Sig-Value (lengths in short or `0x81` form).
 fn der_split(der: &[u8]) -> (Vec<u8>, Vec<u8>) {
-    assert_eq!((der[0], der[1] as usize), (0x30, der.len() - 2));
-    assert_eq!(der[2], 0x02);
-    let rl = der[3] as usize;
-    let r = der[4..4 + rl].to_vec();
-    assert_eq!(der[4 + rl], 0x02);
-    let sl = der[5 + rl] as usize;
-    let s = der[6 + rl..6 + rl + sl].to_vec();
-    assert_eq!(6 + rl + sl, der.len());
-    (r, s)
+    assert_eq!(der[0], 0x30);
+    let (total, used) = der_len(der, 1);
+    assert_eq!(total, der.len() - 1 - used);
+    let mut at = 1 + used;
+    let mut parts = Vec::new();
+    for _ in 0..2 {
+        assert_eq!(der[at], 0x02);
+        let (l, u) = der_len(der, at + 1);
+        parts.push(der[at + 1 + u..at + 1 + u + l].to_vec());
+        at += 1 + u + l;
+    }
+    assert_eq!(at, der.len());
+    (parts.remove(0), parts.remove(0))
 }
 
 fn der_sig(r: &[u8], s: &[u8]) -> Vec<u8> {
@@ -261,11 +311,11 @@ fn minimal(value: &[u8]) -> Vec<u8> {
     }
 }
 
-/// a - b for 48-byte big-endian values with a >= b.
-fn sub48(a: &[u8], b: &[u8]) -> Vec<u8> {
-    let mut out = vec![0u8; 48];
+/// a - b for 66-byte big-endian values with a >= b.
+fn sub66(a: &[u8], b: &[u8]) -> Vec<u8> {
+    let mut out = vec![0u8; SCALAR521];
     let mut borrow = 0i16;
-    for i in (0..48).rev() {
+    for i in (0..SCALAR521).rev() {
         let mut d = a[i] as i16 - b[i] as i16 - borrow;
         borrow = 0;
         if d < 0 {
@@ -278,11 +328,11 @@ fn sub48(a: &[u8], b: &[u8]) -> Vec<u8> {
     out
 }
 
-/// a + b for 48-byte big-endian values, as 49 bytes.
-fn add48(a: &[u8], b: &[u8]) -> Vec<u8> {
-    let mut out = vec![0u8; 49];
+/// a + b for 66-byte big-endian values, as 67 bytes.
+fn add66(a: &[u8], b: &[u8]) -> Vec<u8> {
+    let mut out = vec![0u8; SCALAR521 + 1];
     let mut carry = 0u16;
-    for i in (0..48).rev() {
+    for i in (0..SCALAR521).rev() {
         let s = a[i] as u16 + b[i] as u16 + carry;
         out[i + 1] = s as u8;
         carry = s >> 8;
@@ -295,8 +345,8 @@ fn add48(a: &[u8], b: &[u8]) -> Vec<u8> {
 pub fn other_s_form(sig_body: &[u8]) -> Vec<u8> {
     let (ml, der) = sig_body.split_at(MLDSA_SIG);
     let (r, s) = der_split(der);
-    let n = hex::decode(P384_N).unwrap();
-    let s2 = minimal(&sub48(&n, &be(&s, 48)));
+    let n = hex::decode(P521_N).unwrap();
+    let s2 = minimal(&sub66(&n, &be(&s, SCALAR521)));
     [ml, &der_sig(&r, &s2)].concat()
 }
 
@@ -304,16 +354,26 @@ pub fn other_s_form(sig_body: &[u8]) -> Vec<u8> {
 /// (name, comment, replacement DER, expected error or `None` for valid).
 fn ecdsa_variants(der: &[u8]) -> Vec<(&'static str, &'static str, Vec<u8>, Option<Error>)> {
     let (r, s) = der_split(der);
-    let n = hex::decode(P384_N).unwrap();
+    // The signature under test has a SEQUENCE longer than 127 bytes: `30 81 LL ...`.
+    assert_eq!((der[0], der[1]), (0x30, 0x81));
+    let n = hex::decode(P521_N).unwrap();
     let n_int = minimal(&n);
-    let (r48, s48) = (be(&r, 48), be(&s, 48));
-    let mut long_form = vec![0x30, 0x81, der[1]];
-    long_form.extend_from_slice(&der[2..]);
+    let (r66, s66) = (be(&r, SCALAR521), be(&s, SCALAR521));
+    let content = &der[3..];
+    // Length in the two-byte long form `0x82 0x00 LL`: not the minimal DER length.
+    let mut long_form = vec![0x30, 0x82, 0x00, der[2]];
+    long_form.extend_from_slice(content);
     let mut indefinite = vec![0x30, 0x80];
-    indefinite.extend_from_slice(&der[2..]);
+    indefinite.extend_from_slice(content);
     indefinite.extend_from_slice(&[0, 0]);
     let mut seq_short = der.to_vec();
-    seq_short[1] -= 1;
+    seq_short[2] -= 1;
+    let mut seq_long = der.to_vec();
+    seq_long[2] += 1;
+    // Short form `LL` where `0x81 LL` is required (LL >= 0x80).
+    let mut short_form = vec![0x30, der[2]];
+    short_form.extend_from_slice(content);
+    let r_too_long = [&[0x01u8][..], &r66].concat();
     let r_non_minimal = [&[0u8][..], &r].concat();
     let r_negative = if r[0] == 0 {
         r[1..].to_vec()
@@ -321,8 +381,8 @@ fn ecdsa_variants(der: &[u8]) -> Vec<(&'static str, &'static str, Vec<u8>, Optio
         [&[0xffu8][..], &r].concat()
     };
     let mut bad_tag = der.to_vec();
-    bad_tag[2] = 0x03;
-    let s_high = minimal(&sub48(&n, &s48));
+    bad_tag[3] = 0x03;
+    let s_high = minimal(&sub66(&n, &s66));
     vec![
         (
             "ecdsa-high-s",
@@ -332,14 +392,20 @@ fn ecdsa_variants(der: &[u8]) -> Vec<(&'static str, &'static str, Vec<u8>, Optio
         ),
         (
             "ecdsa-raw-r-s",
-            "ECDSA half as raw r || s (96 bytes, IEEE P1363) instead of DER: refused",
-            [r48.clone(), s48.clone()].concat(),
+            "ECDSA half as raw r || s (132 bytes, IEEE P1363) instead of DER: refused",
+            [r66.clone(), s66.clone()].concat(),
             Some(Error::VerifyFailed),
         ),
         (
             "ecdsa-der-long-form-length",
-            "SEQUENCE length in long form (0x81 L): BER, not DER",
+            "SEQUENCE length in the two-byte long form (0x82 0x00 L) where DER needs the minimal 0x81 L: BER, not DER",
             long_form,
+            Some(Error::VerifyFailed),
+        ),
+        (
+            "ecdsa-der-short-form-length",
+            "SEQUENCE length byte L (>= 0x80) without the 0x81 long-form marker: the bytes no longer parse",
+            short_form,
             Some(Error::VerifyFailed),
         ),
         (
@@ -361,6 +427,12 @@ fn ecdsa_variants(der: &[u8]) -> Vec<(&'static str, &'static str, Vec<u8>, Optio
             Some(Error::VerifyFailed),
         ),
         (
+            "ecdsa-der-sequence-length-long",
+            "SEQUENCE length one more than its content",
+            seq_long,
+            Some(Error::VerifyFailed),
+        ),
+        (
             "ecdsa-der-integer-tag",
             "first INTEGER tag 0x02 changed to 0x03",
             bad_tag,
@@ -376,6 +448,12 @@ fn ecdsa_variants(der: &[u8]) -> Vec<(&'static str, &'static str, Vec<u8>, Optio
             "ecdsa-r-negative",
             "r encoded as a negative INTEGER",
             der_sig(&r_negative, &s),
+            Some(Error::VerifyFailed),
+        ),
+        (
+            "ecdsa-r-67-bytes",
+            "r as an INTEGER of 67 bytes (more than the 66 bytes of the field)",
+            der_sig(&r_too_long, &s),
             Some(Error::VerifyFailed),
         ),
         (
@@ -405,7 +483,7 @@ fn ecdsa_variants(der: &[u8]) -> Vec<(&'static str, &'static str, Vec<u8>, Optio
         (
             "ecdsa-s-plus-n",
             "s + n (congruent to s mod n, but not below n): refused",
-            der_sig(&r, &minimal(&add48(&s48, &n))),
+            der_sig(&r, &minimal(&add66(&s66, &n))),
             Some(Error::VerifyFailed),
         ),
         (
@@ -719,7 +797,12 @@ pub fn build(existing: Option<&Value>) -> Value {
             "retired level-3 signature suite",
             0x0101,
         ),
-        ("suite-0x0103-signature", "the signature suite", 0x0103),
+        (
+            "suite-0x0103-retired",
+            "retired signature suite (ML-DSA-87 + ECDSA P-384, replaced by 0x0104)",
+            0x0103,
+        ),
+        ("suite-0x0104-signature", "the signature suite", 0x0104),
         ("suite-0xffff", "unknown suite id", 0xffff),
     ] {
         open_case(
@@ -846,8 +929,8 @@ pub fn build(existing: Option<&Value>) -> Value {
 
     // ---- signature keys -----------------------------------------------------------------
     let sig_privs = [
-        sig_private(&pattern(32, 0x00), &pattern(48, 0x20)),
-        sig_private(&pattern(32, 0x80), &pattern(48, 0x60)),
+        sig_private(&pattern(32, 0x00), &scalar521(0x20)),
+        sig_private(&pattern(32, 0x80), &scalar521(0x61)),
     ];
     let sig_pks: Vec<Vec<u8>> = sig_privs
         .iter()
@@ -862,15 +945,15 @@ pub fn build(existing: Option<&Value>) -> Value {
         cases.push(
             &format!("sig_public_key/ok-{}", i + 1),
             "sig_public_key",
-            "public key derived from the 96-byte private key (ML-DSA-87 seed || RFC 5915 ECPrivateKey)",
+            "public key derived from the 114-byte private key (ML-DSA-87 seed || RFC 5915 ECPrivateKey)",
             json!({ "private_key": h(private) }),
             json!({ "output": h(pk) }),
         );
     }
     let priv1 = &sig_privs[0];
-    let n = hex::decode(P384_N).unwrap();
+    let n = hex::decode(P521_N).unwrap();
     let mut bad_privs: Vec<(String, &str, Vec<u8>)> = Vec::new();
-    for len in [0usize, 95, 97] {
+    for len in [0usize, 113, 115] {
         bad_privs.push((
             format!("private-len-{len}"),
             "private key of the wrong length",
@@ -892,15 +975,15 @@ pub fn build(existing: Option<&Value>) -> Value {
         ),
         (
             "private-ec-octet-length",
-            "ECPrivateKey: privateKey length 47 instead of 48",
+            "ECPrivateKey: privateKey length 65 instead of 66",
             38,
-            0x2f,
+            0x41,
         ),
         (
-            "private-ec-curve-secp521r1",
-            "ECPrivateKey: namedCurve secp521r1 (1.3.132.0.35) instead of secp384r1",
-            95,
-            0x23,
+            "private-ec-curve-secp384r1",
+            "ECPrivateKey: namedCurve secp384r1 (1.3.132.0.34) instead of secp521r1",
+            113,
+            0x22,
         ),
     ] {
         let mut bad = priv1.clone();
@@ -910,7 +993,7 @@ pub fn build(existing: Option<&Value>) -> Value {
     bad_privs.push((
         "private-ec-scalar-zero".into(),
         "ECPrivateKey: the scalar is 0",
-        sig_private(&priv1[..32], &[0u8; 48]),
+        sig_private(&priv1[..32], &[0u8; SCALAR521]),
     ));
     bad_privs.push((
         "private-ec-scalar-n".into(),
@@ -983,6 +1066,7 @@ pub fn build(existing: Option<&Value>) -> Value {
         );
     };
     let ml_end = 2 + MLDSA_SIG;
+    let sig_bad_points = p521_bad_points(&pk1s[MLDSA_PK..]);
     verify_case(
         &mut cases,
         "wrong-purpose",
@@ -1017,7 +1101,8 @@ pub fn build(existing: Option<&Value>) -> Value {
         ("flip-mldsa-first", 2),
         ("flip-mldsa-middle", 2 + MLDSA_SIG / 2),
         ("flip-mldsa-last", ml_end - 1),
-        ("flip-ecdsa-r-last", ml_end + 3 + hello[ml_end + 3] as usize),
+        // DER: 30 81 LL 02 rl r (rl bytes) ...; the last byte of r is at offset 4 + rl.
+        ("flip-ecdsa-r-last", ml_end + 4 + hello[ml_end + 4] as usize),
         ("flip-ecdsa-s-last", hello.len() - 1),
     ] {
         verify_case(
@@ -1053,11 +1138,11 @@ pub fn build(existing: Option<&Value>) -> Value {
         &ml_invalid_ec_valid,
         Some(Error::VerifyFailed),
     );
-    for (name, comment, point) in &bad_points {
+    for (name, comment, point) in &sig_bad_points {
         verify_case(
             &mut cases,
-            &format!("pk-p384-{name}"),
-            &format!("P-384 part of the public key: {comment}"),
+            &format!("pk-p521-{name}"),
+            &format!("P-521 part of the public key: {comment}"),
             &with_sig_point(pk1s, point),
             PURPOSE,
             b"hello",
@@ -1074,6 +1159,12 @@ pub fn build(existing: Option<&Value>) -> Value {
             0x0101,
         ),
         ("suite-0x0102-reserved", "reserved suite id", 0x0102),
+        (
+            "suite-0x0103-retired",
+            "retired signature suite (ML-DSA-87 + ECDSA P-384, replaced by 0x0104)",
+            0x0103,
+        ),
+        ("suite-0x0105", "unassigned signature-range id", 0x0105),
         ("suite-0x0001-retired", "retired level-3 seal suite", 0x0001),
     ] {
         verify_case(
@@ -1119,12 +1210,12 @@ pub fn build(existing: Option<&Value>) -> Value {
     );
     verify_case(
         &mut cases,
-        "len-4734",
-        "one byte longer than the maximum 4733",
+        "len-4769",
+        "one byte longer than the maximum 4768",
         pk1s,
         PURPOSE,
         b"hello",
-        &[hello.as_slice(), &vec![0u8; 4734 - hello.len()]].concat(),
+        &[hello.as_slice(), &vec![0u8; 4769 - hello.len()]].concat(),
         Some(Error::Malformed),
     );
     verify_case(
@@ -1140,18 +1231,22 @@ pub fn build(existing: Option<&Value>) -> Value {
     verify_case(
         &mut cases,
         "appended-1",
-        "one byte appended (trailing data after the DER SEQUENCE)",
+        "one byte appended (trailing data after the DER SEQUENCE; if the signature already has the maximum length 4768 the length check refuses it first)",
         pk1s,
         PURPOSE,
         b"hello",
         &[hello.as_slice(), &[0]].concat(),
-        Some(Error::VerifyFailed),
+        Some(if hello.len() == 4768 {
+            Error::Malformed
+        } else {
+            Error::VerifyFailed
+        }),
     );
     verify_case(
         &mut cases,
-        "pk-len-2688",
+        "pk-len-2724",
         "public key one byte short",
-        &pk1s[..2688],
+        &pk1s[..2724],
         PURPOSE,
         b"hello",
         &hello,
@@ -1181,7 +1276,7 @@ pub fn build(existing: Option<&Value>) -> Value {
         &mut cases,
         "precedence-key-before-suite",
         "bad key length and retired suite: the key is checked first",
-        &pk1s[..2688],
+        &pk1s[..2724],
         PURPOSE,
         b"hello",
         &with_suite(&hello, 0x0101),
@@ -1202,9 +1297,9 @@ pub fn build(existing: Option<&Value>) -> Value {
     // The ML-DSA-87 half stays valid; only the ECDSA DER changes.
     for (name, comment, der, err) in ecdsa_variants(&hello[ml_end..]) {
         let sig = [&hello[..ml_end], &der[..]].concat();
-        // A variant that makes the whole signature longer than 4733 bytes (possible for the
-        // indefinite-length form of a 103-byte DER) is caught by the length check first.
-        let err = if err.is_some() && !(4637..=4733).contains(&sig.len()) {
+        // A variant that makes the whole signature longer than 4768 bytes (possible for the
+        // longer forms of a 138-byte DER) is caught by the length check first.
+        let err = if err.is_some() && !(4637..=4768).contains(&sig.len()) {
             Some(Error::Malformed)
         } else {
             err
@@ -1214,7 +1309,7 @@ pub fn build(existing: Option<&Value>) -> Value {
         );
     }
 
-    // ---- verify: the RFC 10073 example (high S) and its low-S twin ------------------------
+    // ---- verify: the RFC 10073 example (low S) and its high-S twin ------------------------
     {
         use base64::Engine as _;
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1230,7 +1325,7 @@ pub fn build(existing: Option<&Value>) -> Value {
             .as_array()
             .unwrap()
             .iter()
-            .find(|t| t["tcId"] == "id-MLDSA87-ECDSA-P384-SHA512")
+            .find(|t| t["tcId"] == "id-MLDSA87-ECDSA-P521-SHA512")
             .unwrap();
         let (m, ctx, pk, sk) = (
             b64(&file["m"]),
@@ -1239,29 +1334,29 @@ pub fn build(existing: Option<&Value>) -> Value {
             b64(&tc["sk"]),
         );
         let body = b64(&tc["sWithContext"]);
-        let sig = [&[0x01u8, 0x03][..], &body].concat();
+        let sig = [&[0x01u8, 0x04][..], &body].concat();
         cases.push(
             "sig_public_key/rfc10073",
             "sig_public_key",
-            "RFC 10073 Appendix E id-MLDSA87-ECDSA-P384-SHA512: sk to pk",
+            "RFC 10073 Appendix E id-MLDSA87-ECDSA-P521-SHA512: sk to pk",
             json!({ "private_key": h(&sk) }),
             json!({ "output": h(&pk) }),
         );
         verify_case(
             &mut cases,
             "rfc10073-with-context",
-            "RFC 10073 Appendix E id-MLDSA87-ECDSA-P384-SHA512, sWithContext (ctx is a valid purpose); its ECDSA half is high S",
+            "RFC 10073 Appendix E id-MLDSA87-ECDSA-P521-SHA512, sWithContext (ctx is a valid purpose); its ECDSA half is low S",
             &pk,
             &ctx,
             &m,
             &sig,
             None,
         );
-        let twin = [&[0x01u8, 0x03][..], &other_s_form(&body)].concat();
+        let twin = [&[0x01u8, 0x04][..], &other_s_form(&body)].concat();
         verify_case(
             &mut cases,
-            "rfc10073-with-context-low-s",
-            "the RFC 10073 signature with the ECDSA s replaced by n - s (low S): also valid",
+            "rfc10073-with-context-high-s",
+            "the RFC 10073 signature with the ECDSA s replaced by n - s (high S): also valid",
             &pk,
             &ctx,
             &m,
@@ -1282,14 +1377,14 @@ pub fn build(existing: Option<&Value>) -> Value {
     }
     for (name, comment, private) in [
         (
-            "private-len-95",
+            "private-len-113",
             "private key of the wrong length",
-            priv1[..95].to_vec(),
+            priv1[..113].to_vec(),
         ),
         (
             "private-ec-scalar-zero",
             "ECPrivateKey with the scalar 0",
-            sig_private(&priv1[..32], &[0u8; 48]),
+            sig_private(&priv1[..32], &[0u8; SCALAR521]),
         ),
     ] {
         assert_eq!(
@@ -1315,11 +1410,11 @@ pub fn build(existing: Option<&Value>) -> Value {
             json!({ "output": h(&pqc::key_id(pk).unwrap()) }),
         );
     }
-    for len in [32usize, 1216, 1984] {
+    for len in [32usize, 1216, 1984, 2689] {
         cases.push(
             &format!("key_id/len-{len}"),
             "key_id",
-            "input is neither a seal (1665) nor a signature (2689) public key (1216 and 1984 were the retired level-3 sizes)",
+            "input is neither a seal (1665) nor a signature (2725) public key (1216 and 1984 were the retired level-3 sizes, 2689 the retired P-384 signature key size)",
             json!({ "public_key": h(&pattern(len, 0)) }),
             expect_err(Error::InvalidKey),
         );
@@ -1365,7 +1460,7 @@ pub fn build(existing: Option<&Value>) -> Value {
     check_kem(
         &mut cases,
         "sig-key",
-        "a signature public key (2689 bytes)",
+        "a signature public key (2725 bytes)",
         pk1s,
         Some(Error::InvalidKey),
     );
@@ -1396,14 +1491,14 @@ pub fn build(existing: Option<&Value>) -> Value {
     }
     check_sig(
         &mut cases,
-        "len-2688",
+        "len-2724",
         "public key one byte short",
-        &pk1s[..2688],
+        &pk1s[..2724],
         Some(Error::InvalidKey),
     );
     check_sig(
         &mut cases,
-        "len-2690",
+        "len-2726",
         "public key one byte long",
         &[pk1s.as_slice(), &[0]].concat(),
         Some(Error::InvalidKey),
@@ -1418,15 +1513,15 @@ pub fn build(existing: Option<&Value>) -> Value {
     check_sig(
         &mut cases,
         "swapped-layout",
-        "the same key in the wrong layout P-384 (97) || ML-DSA-87 (2592): the last 97 bytes are not a point",
+        "the same key in the wrong layout P-521 (133) || ML-DSA-87 (2592): the last 133 bytes are not a point",
         &[&pk1s[MLDSA_PK..], &pk1s[..MLDSA_PK]].concat(),
         Some(Error::InvalidKey),
     );
-    for (name, comment, point) in &bad_points {
+    for (name, comment, point) in &sig_bad_points {
         check_sig(
             &mut cases,
-            &format!("p384-{name}"),
-            &format!("P-384 part: {comment}"),
+            &format!("p521-{name}"),
+            &format!("P-521 part: {comment}"),
             &with_sig_point(pk1s, point),
             Some(Error::InvalidKey),
         );
@@ -1812,10 +1907,10 @@ pub fn build(existing: Option<&Value>) -> Value {
 
     json!({
         "schema": SCHEMA,
-        "description": "Contract vectors for the pqc bindings, security level 5: suite 0x0002 (HPKE base, MLKEM1024-P384 / HKDF-SHA384 / AES-256-GCM), suite 0x0004 (HPKE base exporter, MLKEM1024-P384 / HKDF-SHA384 / export-only) and suite 0x0103 (RFC 10073 MLDSA87-ECDSA-P384-SHA512), and public-key checks. The level-3 suites 0x0001, 0x0003 and 0x0101 are retired (UnsupportedSuite). All byte strings are lower-case hex; lengths are numbers. See vectors/README.md.",
+        "description": "Contract vectors for the pqc bindings, security level 5: suite 0x0002 (HPKE base, MLKEM1024-P384 / HKDF-SHA384 / AES-256-GCM), suite 0x0004 (HPKE base exporter, MLKEM1024-P384 / HKDF-SHA384 / export-only) and suite 0x0104 (RFC 10073 id-MLDSA87-ECDSA-P521-SHA512), and public-key checks. The suites 0x0001, 0x0003, 0x0101 (level 3) and 0x0103 (ML-DSA-87 + ECDSA P-384) are retired (UnsupportedSuite). All byte strings are lower-case hex; lengths are numbers. See vectors/README.md.",
         "generator": "cargo run -p pqc --example gen-vectors",
-        "suites": { "seal": "0x0002", "export": "0x0004", "sign": "0x0103" },
-        "retired_suites": ["0x0001", "0x0003", "0x0101"],
+        "suites": { "seal": "0x0002", "export": "0x0004", "sign": "0x0104" },
+        "retired_suites": ["0x0001", "0x0003", "0x0101", "0x0103"],
         "kem_keys": kem_keys,
         "sig_keys": sig_keys,
         "signatures": signatures,

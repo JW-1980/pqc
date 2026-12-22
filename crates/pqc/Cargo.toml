@@ -1,7 +1,7 @@
 [package]
 name = "pqc"
 version = "0.1.0"
-description = "Hybrid post-quantum seal/open (HPKE MLKEM1024-P384) and sign/verify (RFC 10073 ML-DSA-87 + ECDSA P-384), security level 5"
+description = "Hybrid post-quantum seal/open (HPKE MLKEM1024-P384) and sign/verify (RFC 10073 ML-DSA-87 + ECDSA P-521), security level 5"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
@@ -18,9 +18,16 @@ hazmat = []
 getrandom = { version = "=0.4.4", default-features = false }
 # MLKEM1024-P384 (KEM 0x0051), HKDF-SHA384 and AES-256-GCM: `mlkem` + `nistp` + `aes`.
 hpke = { version = "=0.15.2", default-features = false, features = ["alloc", "mlkem", "nistp", "aes"] }
-ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
-# ECDSA P-384 (the classical half of suite 0x0103) and the P-384 public-key checks.
-p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
+ml-dsa = { version = "=0.1.3", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
+# Not called directly: pins the P-384 arithmetic hpke uses for the seal and export suites.
+p384 = { version = "=0.14.0", default-features = false }
+# ECDSA P-521 (the classical half of suite 0x0104) and the P-521 public-key checks. 0.14.0 is
+# yanked and affected by RUSTSEC-2026-0662 (prehash signing); 0.14.1 requires ecdsa >= 0.17.1.
+p521 = { version = "=0.14.1", default-features = false, features = ["ecdsa"] }
+# RFC 5915 ECPrivateKey (the private key of the ECDSA half) and the strict DER of
+# Ecdsa-Sig-Value, from the same RustCrypto crates p521 uses (no hand-written DER codec).
+sec1 = { version = "=0.8.1", default-features = false, features = ["alloc", "der"] }
+der = { version = "=0.8.3", default-features = false, features = ["alloc"] }
 rand_core = { version = "=0.10.1", default-features = false }
 # Not called directly: listed to pin the exact version and to switch on zeroisation of the
 # ML-KEM-1024 decapsulation key that hpke uses internally.

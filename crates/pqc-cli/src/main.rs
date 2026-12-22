@@ -38,7 +38,7 @@ options:
 Messages, plaintext and aad files are raw bytes. --in and --out default to standard input
 and output ('-' means the same). Private keys are never printed: --secret-out is required,
 and the file is created with mode 0600 and must not exist. A private key of 32 bytes is a
-seal key (MLKEM1024-P384), of 96 bytes a signing key (MLDSA87-ECDSA-P384-SHA512).
+seal key (MLKEM1024-P384), of 114 bytes a signing key (MLDSA87-ECDSA-P521-SHA512).
 key-id prints the key id in hex. open --out creates the plaintext file with mode 0600 and
 refuses an existing file; --force (a flag without a value) truncates an existing file and
 sets its mode to 0600 first. On Windows no access control list is set.

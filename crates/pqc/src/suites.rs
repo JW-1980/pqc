@@ -2,18 +2,22 @@
 //! machine-readable source; a test checks these constants against it.
 //!
 //! All built suites are security level 5 (decision D12): ML-KEM-1024 / ML-DSA-87 combined with
-//! NIST P-384. The level-3 suites `0x0001`, `0x0003` and `0x0101` are retired: their ids stay
-//! reserved forever and every operation on them returns [`crate::Error::UnsupportedSuite`].
+//! NIST P-384 (seal, export) or NIST P-521 (signatures, decision PQC-AF-31). The suites `0x0001`,
+//! `0x0003`, `0x0101` (level 3) and `0x0103` (ML-DSA-87 + ECDSA P-384, replaced by `0x0104`) are
+//! retired: their ids stay reserved forever and every operation on them returns
+//! [`crate::Error::UnsupportedSuite`].
 
 /// Suite `0x0002`: HPKE base, MLKEM1024-P384 / HKDF-SHA384 / AES-256-GCM.
 pub const SEAL_SUITE_ID: u16 = 0x0002;
-/// Suite `0x0103`: composite ML-DSA-87 + ECDSA P-384, SHA-512 (RFC 10073).
-pub const SIG_SUITE_ID: u16 = 0x0103;
+/// Suite `0x0104`: composite ML-DSA-87 + ECDSA P-521, SHA-512 (RFC 10073,
+/// `id-MLDSA87-ECDSA-P521-SHA512`).
+pub const SIG_SUITE_ID: u16 = 0x0104;
 /// Suite `0x0004`: shared-secret export, HPKE base, MLKEM1024-P384 / HKDF-SHA384 / export-only.
 pub const EXPORT_SUITE_ID: u16 = 0x0004;
 
-/// Retired suite ids (level 3). Reserved; never reassigned; refused with `UnsupportedSuite`.
-pub const RETIRED_SUITE_IDS: [u16; 3] = [0x0001, 0x0003, 0x0101];
+/// Retired suite ids (level 3, and the P-384 signature suite). Reserved; never reassigned;
+/// refused with `UnsupportedSuite`.
+pub const RETIRED_SUITE_IDS: [u16; 4] = [0x0001, 0x0003, 0x0101, 0x0103];
 
 /// HPKE KEM id of MLKEM1024-P384 (draft-ietf-hpke-pq).
 pub const HPKE_KEM_ID: u16 = 0x0051;
@@ -46,26 +50,28 @@ pub const EXPORT_MIN_LEN: usize = 16;
 /// Longest secret the export operations derive.
 pub const EXPORT_MAX_LEN: usize = 64;
 
-/// Length of an uncompressed SEC1 P-384 point (`0x04 || x (48) || y (48)`).
-pub const P384_POINT_LEN: usize = 97;
-/// Length of a P-384 scalar or field element.
-pub const P384_SCALAR_LEN: usize = 48;
+/// Length of an uncompressed SEC1 P-521 point (`0x04 || x (66) || y (66)`).
+pub const P521_POINT_LEN: usize = 133;
+/// Length of a P-521 scalar or field element.
+pub const P521_SCALAR_LEN: usize = 66;
 
-/// Length of the RFC 5915 `ECPrivateKey` DER of the composite private key (RFC 10073 §5.2:
-/// version 1, 48-byte privateKey, `namedCurve secp384r1` parameters, no publicKey).
-pub const ECDSA_PRIVATE_KEY_DER_LEN: usize = 64;
-/// Signature private key length (ML-DSA-87 seed 32 || ECPrivateKey DER 64).
+/// Length of the RFC 5915 `ECPrivateKey` DER of the composite private key (RFC 10073 §4.1:
+/// version 1, 66-byte privateKey, `namedCurve secp521r1` parameters, no publicKey).
+pub const ECDSA_PRIVATE_KEY_DER_LEN: usize = 82;
+/// Signature private key length (ML-DSA-87 seed 32 || ECPrivateKey DER 82).
 pub const SIG_PRIVATE_KEY_LEN: usize = 32 + ECDSA_PRIVATE_KEY_DER_LEN;
 /// ML-DSA-87 public key length.
 pub const MLDSA87_PUBLIC_KEY_LEN: usize = 2592;
-/// Signature public key length (ML-DSA-87 public key 2592 || P-384 uncompressed point 97).
-pub const SIG_PUBLIC_KEY_LEN: usize = MLDSA87_PUBLIC_KEY_LEN + P384_POINT_LEN;
+/// Signature public key length (ML-DSA-87 public key 2592 || P-521 uncompressed point 133).
+pub const SIG_PUBLIC_KEY_LEN: usize = MLDSA87_PUBLIC_KEY_LEN + P521_POINT_LEN;
 /// ML-DSA-87 signature length.
 pub const MLDSA87_SIGNATURE_LEN: usize = 4627;
 /// Shortest DER `Ecdsa-Sig-Value` (`r` and `s` one byte each).
 pub const ECDSA_SIGNATURE_MIN_LEN: usize = 8;
-/// Longest DER `Ecdsa-Sig-Value` for P-384 (`r` and `s` 49 bytes each with a leading zero).
-pub const ECDSA_SIGNATURE_MAX_LEN: usize = 104;
+/// Longest DER `Ecdsa-Sig-Value` for P-521: `r` and `s` at most 66 bytes each (the top byte
+/// of a 521-bit value is 0 or 1, so no leading zero is ever needed), 2 + 66 per INTEGER, and a
+/// SEQUENCE header of three bytes (`30 81 88`, the length is above 127).
+pub const ECDSA_SIGNATURE_MAX_LEN: usize = 139;
 /// Shortest composite signature on the wire, including the suite id.
 pub const SIG_SIGNATURE_MIN_LEN: usize =
     SUITE_ID_LEN + MLDSA87_SIGNATURE_LEN + ECDSA_SIGNATURE_MIN_LEN;
@@ -73,7 +79,7 @@ pub const SIG_SIGNATURE_MIN_LEN: usize =
 pub const SIG_SIGNATURE_MAX_LEN: usize =
     SUITE_ID_LEN + MLDSA87_SIGNATURE_LEN + ECDSA_SIGNATURE_MAX_LEN;
 
-/// RFC 10073 §2.2 prefix.
+/// RFC 10073 §3.2 prefix.
 pub const COMPOSITE_PREFIX: &[u8] = b"CompositeAlgorithmSignatures2025";
-/// RFC 10073 §6 label of `id-MLDSA87-ECDSA-P384-SHA512`; also the ML-DSA context.
-pub const COMPOSITE_LABEL: &[u8] = b"COMPSIG-MLDSA87-ECDSA-P384-SHA512";
+/// RFC 10073 §6 label of `id-MLDSA87-ECDSA-P521-SHA512`; also the ML-DSA context.
+pub const COMPOSITE_LABEL: &[u8] = b"COMPSIG-MLDSA87-ECDSA-P521-SHA512";

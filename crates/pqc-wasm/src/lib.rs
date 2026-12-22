@@ -86,7 +86,7 @@ pub fn open(
     Ok(to_array(&plaintext))
 }
 
-/// Generates a signing key pair. Returns `[privateKey (96), publicKey (2689)]`.
+/// Generates a signing key pair. Returns `[privateKey (114), publicKey (2725)]`.
 #[wasm_bindgen(js_name = sigGenerate)]
 pub fn sig_generate() -> Result<Array, JsValue> {
     let (private, public_key) = pqc::sig_generate().map_err(to_js)?;
@@ -97,14 +97,14 @@ pub fn sig_generate() -> Result<Array, JsValue> {
     ))
 }
 
-/// Derives the 2689-byte signature public key from a 96-byte private key.
+/// Derives the 2725-byte signature public key from a 114-byte private key.
 #[wasm_bindgen(js_name = sigPublicKey)]
 pub fn sig_public_key(private_key: Vec<u8>) -> Result<Vec<u8>, JsValue> {
     let private_key = Zeroizing::new(private_key);
     pqc::sig_public_key(&private_key).map_err(to_js)
 }
 
-/// Signs `message` for `purpose` with a 96-byte private key (FD §4.2, hedged).
+/// Signs `message` for `purpose` with a 114-byte private key (FD §4.2, hedged).
 #[wasm_bindgen]
 pub fn sign(private_key: Vec<u8>, purpose: &[u8], message: &[u8]) -> Result<Vec<u8>, JsValue> {
     let private_key = Zeroizing::new(private_key);
@@ -123,7 +123,7 @@ pub fn verify(
     pqc::verify(public_key, purpose, message, signature).map_err(to_js)
 }
 
-/// SHA-256 of a 1665- or 2689-byte public key (FD §4.3).
+/// SHA-256 of a 1665- or 2725-byte public key (FD §4.3).
 #[wasm_bindgen(js_name = keyId)]
 pub fn key_id(public_key: &[u8]) -> Result<Vec<u8>, JsValue> {
     pqc::key_id(public_key).map(|id| id.to_vec()).map_err(to_js)
@@ -136,7 +136,7 @@ pub fn check_kem_public_key(public_key: &[u8]) -> Result<(), JsValue> {
     pqc::check_kem_public_key(public_key).map_err(to_js)
 }
 
-/// Checks a 2689-byte signature public key without using it. Throws `InvalidKey` if not.
+/// Checks a 2725-byte signature public key without using it. Throws `InvalidKey` if not.
 #[wasm_bindgen(js_name = checkSigPublicKey)]
 pub fn check_sig_public_key(public_key: &[u8]) -> Result<(), JsValue> {
     pqc::check_sig_public_key(public_key).map_err(to_js)
