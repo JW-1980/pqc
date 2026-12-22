@@ -6,9 +6,9 @@ post-quantum halves are unaudited pure PHP. Do not protect production data with 
 has taken place (functional design §9, §14 Q3). What was and was not verified is in
 [`status.md`](status.md).
 
-**Security level 5 since 9 December 2026** (FD decision D12): ML-KEM-1024 and ML-DSA-87, each combined
-with NIST P-384. The level-3 suites `0x0001` (X-Wing seal), `0x0003` (X-Wing export) and `0x0101`
-(ML-DSA-65 + Ed25519) are retired and give `UnsupportedSuite`; nothing made with them opens or
+**Security level 5 since 9 December 2026** (FD decision D12): ML-KEM-1024 combined with NIST P-384 for sealing and ML-DSA-87
+combined with NIST P-521 for signatures (D13, PQC-AF-31, 22 December 2026). The suites `0x0001` (X-Wing seal), `0x0003` (X-Wing export), `0x0101`
+(ML-DSA-65 + Ed25519) and `0x0103` (ML-DSA-87 + ECDSA P-384) are retired and give `UnsupportedSuite`; nothing made with them opens or
 verifies.
 
 ## What the library protects
@@ -18,7 +18,7 @@ verifies.
   ML-KEM-1024 *or* P-384 ECDH holds and SHA3-256 behaves as the combiner's analysis assumes
   (MLKEM1024-P384, CG combiner of draft-irtf-cfrg-hybrid-kems-12 §5.5, which hashes the P-384
   ciphertext and public key into the shared secret).
-- **Authenticity of signatures** as long as *either* ML-DSA-87 *or* ECDSA P-384 is unforgeable:
+- **Authenticity of signatures** as long as *either* ML-DSA-87 *or* ECDSA P-521 is unforgeable:
   verification requires both halves (RFC 10073 composite). This is existential unforgeability
   (EUF-CMA), not strong unforgeability: see "Rules for callers".
 - **Domain separation**: every operation binds a `purpose` label (HPKE `info` and aad or exporter
@@ -43,10 +43,16 @@ verifies.
 ## Rules for callers
 
 1. **Never reuse a component key outside the composite.** RFC 10073 §3.1 and §9.3: the ML-DSA-87
-   and ECDSA P-384 keys inside a composite key MUST NOT be used on their own or in another
-   composite. Do not import an existing P-384 key (for example from a certificate) as the ECDSA
+   and ECDSA P-521 keys inside a composite key MUST NOT be used on their own or in another
+   composite. Do not import an existing P-521 key (for example from a certificate) as the ECDSA
    half; generate composite keys with `sig_generate` only. The library cannot detect reuse: it
-   accepts any well-formed 96-byte private key.
+   accepts any well-formed 114-byte private key. This holds for the **external-signer API**
+   too (`sign_prepare`, `sign_finish`, FD §4.2a): a P-521 key in Android Keystore or Windows CNG
+   that signs the composite's `M'` must sign nothing else, and the ML-DSA-87 seed of that
+   composite must be used for nothing else (RFC 10073 §3.2 allows separate key stores, §9.3
+   forbids reuse). `sign_finish` verifies the finished composite before returning it, so a wrong
+   key, a wrong `M'` or a wrong purpose is an error, but it cannot know where else the hardware
+   key is used.
 2. **Composite signatures are not strongly unforgeable (not SUF-CMA, RFC 10073 §9.2.2).** Three
    reasons: ML-DSA and ECDSA are both randomised here, so every `sign` call yields a different
    valid signature for the same message; the halves of two valid signatures on the same message
@@ -60,7 +66,7 @@ verifies.
    message, from one list per product (FD §5). Do not derive a purpose from untrusted input.
 4. **Do not enable the `hazmat` feature in a product.** It only adds the module
    `pqc::hazmat` (sealing with caller-chosen encapsulation randomness, deterministic signing, the
-   bare ECDSA P-384 verifier); `seal` and `sign` are unchanged by it. But Cargo unifies features
+   bare ECDSA P-521 verifier); `seal` and `sign` are unchanged by it. But Cargo unifies features
    across a build: if any crate in a dependent's dependency graph (a test helper declared as a
    normal dependency, a tool, a binding) enables `pqc/hazmat`, the module becomes callable from
    every crate in that build, including code that could reuse encapsulation randomness and destroy
@@ -82,7 +88,7 @@ verifies.
    your own KDF.
 8. **Check uploaded public keys** with `check_kem_public_key` / `check_sig_public_key` when you
    store them. Seal keys are `ML-KEM-1024 ek (1568) || P-384 point (97)`, signature keys
-   `ML-DSA-87 pk (2592) || P-384 point (97)`; P-384 points are accepted only uncompressed. A key in
+   `ML-DSA-87 pk (2592) || P-521 point (133)`; points are accepted only uncompressed. A key in
    the reverse order or with a compressed point is refused by the check, never silently converted.
 9. **PHP: call only the public classes.** Use `Jw1980\Pqc\Pqc`, `PqcException` and `PqcError`;
    never call anything under `Jw1980\Pqc\Internal\` (internal, unstable). No public PHP method
@@ -96,35 +102,39 @@ verifies.
 
 ## Edge-case rules (pinned by contract vectors in every binding)
 
-### P-384 public values (suites `0x0002`, `0x0004`, `0x0103`)
+### P-384 and P-521 public values (suites `0x0002`, `0x0004`: P-384; suite `0x0104`: P-521)
 
-Every P-384 public value — the second part of a seal key, of `enc` and of a signature key — must
-be 97 bytes, `0x04 || x || y`, with `x < p`, `y < p`, on the curve (SP 800-186 §3.2.1.4 full
+Every P-384 public value — the second part of a seal key and of `enc` — must be 97 bytes, and the
+P-521 part of a signature key 133 bytes, `0x04 || x || y`, with `x < p`, `y < p`, on the curve (SP 800-186 §3.2.1.4 full
 validation; cofactor 1, so no subgroup check is needed and the identity has no encoding).
 Compressed (`0x02`, `0x03`), hybrid (`0x06`, `0x07`) and any other tag are refused, even for a valid
 point. Refusals: `InvalidKey` in `seal`, `kem_encapsulate_export` and both checks; `OpenFailed` in
 `open` and `kem_decapsulate_export`; `VerifyFailed` in `verify` (RFC 10073 §3.3 step 2).
 
 In the Rust core the seal-side checks are `hpke` 0.15.2's (`PublicKey::from_sec1_point`) after its
-own length and tag check; the signature-side check is `p384::ecdsa::VerifyingKey::from_sec1_bytes`
+own length and tag check; the signature-side check is `p521::ecdsa::VerifyingKey::from_sec1_bytes`
 after an explicit tag check. In PHP, OpenSSL 3 validates the point, but it **accepts the hybrid and
-compressed encodings**, so `P384::publicKey` checks the length and the tag `0x04` itself before it
+compressed encodings**, so `P384::publicKey` and `P521::publicKey` check the length and the tag `0x04` themselves before it
 hands the point (as an SPKI) to OpenSSL, which checks the coordinate bounds and the curve equation
-(contract vectors `*-p384-hybrid-tag`, `*-p384-tag-0x02`, `*-p384-x-equals-p`, `*-p384-off-curve`).
+(contract vectors `*-p384-hybrid-tag`, `*-p384-tag-0x02`, `*-p384-x-equals-p`, `*-p384-off-curve` and the `*-p521-*` equivalents).
 
-### ECDSA signature encoding (suite `0x0103`)
+### ECDSA signature encoding (suite `0x0104`)
 
-The ECDSA half is a DER `Ecdsa-Sig-Value`, parsed by the library's own strict parser in both the
-Rust core (`sig::parse_ecdsa_der`) and PHP (`EcdsaP384`), never by a lenient library parser:
-short-form lengths that match exactly, no trailing bytes, positive minimally encoded integers of
-at most 48 value bytes, `1 ≤ r, s < n`. **High S is accepted**; the signer always emits low S. The
-same rule passes all of Wycheproof `ecdsa_secp384r1_sha384_test.json` in the core and in PHP.
-ECDSA uses SHA-384 over `M'` (`ecdsa-with-SHA384`, RFC 10073 §7).
+The ECDSA half is a DER `Ecdsa-Sig-Value`, read **strictly**: in the Rust core by the `der` crate
+through `ecdsa::Signature::from_der` (plus a maximum-length check), in PHP by the package's own reader
+(`EcdsaP521`; OpenSSL's parser would take BER). Minimal lengths that match exactly (`81 LL` for the
+SEQUENCE from 128 on, because two 66-byte integers make it up to 136 bytes), no trailing bytes,
+positive minimally encoded integers of at most 66 value bytes, `1 ≤ r, s < n`. **High S is
+accepted**; the signer always emits low S. The same rule passes all of Wycheproof
+`ecdsa_secp521r1_sha512_test.json` (542 cases) in the core and in PHP. ECDSA uses SHA-512 over `M'`
+(`ecdsa-with-SHA512`, RFC 10073 §6); the 64-byte digest is passed as a prehash and never padded to
+66 bytes (RUSTSEC-2026-0662 concerns deterministic prehash signing with prehashes of 66 bytes or
+more in `p521` 0.14.0, which is yanked and not used).
 
 ### ECDSA nonces
 
-The core signs with RFC 6979 deterministic nonces with 48 bytes of fresh randomness as additional
-input (RFC 6979 §3.6, through `p384`'s `sign_prehash_with_rng`): a repeated or broken
+The core signs with RFC 6979 deterministic nonces with 66 bytes of fresh randomness as additional
+input (RFC 6979 §3.6, through `ecdsa`'s `RandomizedPrehashSigner` on `p521`): a repeated or broken
 generator does not repeat a nonce for different messages, and a fresh generator gives fresh
 signatures. ECDSA private keys are never used in PHP or JavaScript.
 
@@ -166,7 +176,7 @@ from the tested set (PHP 8.3–8.5, OpenSSL 3.0.13 and 3.5.9, with and without e
 | Risk | Notes |
 |---|---|
 | **No external cryptographic review** | Neither this crate nor the design has been reviewed by an external cryptographer. A sceptical internal read-only review of the level-3 build took place on 9 December 2026 (findings F1–F15 in `status.md`); the level-5 rebuild has had no independent review yet. Neither is a substitute. |
-| **Unaudited backends** | `hpke` 0.15.2 (including its MLKEM1024-P384 implementation and combiner), `ml-kem` 0.3.7, `ml-dsa` 0.1.2, `p384` 0.14.0, `aes-gcm` 0.11.1 (RustCrypto) have had no published third-party audit known to this project. `ml-kem` 0.3.5–0.3.7 were all released on 8 December 2026 and rewrote NTT arithmetic: re-check its changelog before first production use. The advisory status is in `status.md`. |
+| **Unaudited backends** | `hpke` 0.15.2 (including its MLKEM1024-P384 implementation and combiner), `ml-kem` 0.3.7, `ml-dsa` 0.1.3, `p384` 0.14.0, `p521` 0.14.1, `ecdsa` 0.17.1, `sec1` 0.8.1, `der` 0.8.3, `aes-gcm` 0.11.1 (RustCrypto) have had no published third-party audit known to this project. The `p521` README itself says the crate has not been independently audited and that its operations use `subtle` and constant-time formulas but that the generated assembly was not assessed to be constant time; this project did not measure it either. `p521` 0.14.0 is **yanked** on crates.io and affected by RUSTSEC-2026-0662 (private-key leak when deterministic ECDSA prehash signing is given a prehash of 66 bytes or more; fixed in 0.14.1 with `ecdsa` ≥ 0.17.1): the pins are `=0.14.1` and a lock with `ecdsa` 0.17.1. `ml-dsa` 0.1.3 (9 December 2026) fixes operand-dependent long multiplies on Arm Cortex-M3, which does not affect x86-64 or WebAssembly; no open advisory against 0.1.2 or 0.1.3 was found in OSV on 22 December 2026. `ml-kem` 0.3.5–0.3.7 were all released on 8 December 2026 and rewrote NTT arithmetic: re-check its changelog before first production use. The advisory status is in `status.md`. |
 | **PHP: unaudited pure-PHP post-quantum code** | The PHP package encapsulates ML-KEM-1024 (`MLKem1024::encapsulateInternal`) and verifies ML-DSA-87 (`Compat::mldsa87_verify`) with `paragonie/pqcrypto_compat` 0.4.0, pure PHP, unaudited, with no constant-time claim. It handles no long-term private key, but `seal` and `kemEncapsulateExport` process ephemeral secrets in PHP (review L5-3): the encapsulation randomness, the ML-KEM message `m` and `ss_PQ`, the ephemeral P-384 scalar (range-checked in PHP, used in OpenSSL) and `ss_T`, the combined shared secret, the HPKE key schedule outputs, the exported secret, and the caller's plaintext and aad. A timing side channel in the pure-PHP ML-KEM code could reveal `m`, the post-quantum half of one message's key, to a co-located attacker; the P-384 half then still protects that message at classical strength. Shared hosting with untrusted co-tenants is exactly that setting: seal elsewhere if this matters. The package refuses to run (`EnvironmentUnsupported`) when its OpenSSL self-test fails (OpenSSL older than 3, wrong P-384 or AES-GCM known answers, lax point validation). P-384 (point validation, ECDH, ECDSA verification) and AES-256-GCM run in OpenSSL 3. Every PHP result is checked against the core's vectors (exact bytes for seal and export). libsodium has no MLKEM1024-P384 or ML-DSA, so no native backend is available (FD §14 Q4). |
 | **WASM is not constant-time** | WebAssembly engines give no constant-time guarantees; JIT tiers may introduce timing differences. The crate forces portable (non-SIMD, non-assembly) backends through `--cfg` flags, which makes behaviour uniform, not constant-time. Treat in-browser private-key operations as exposed to timing side channels from same-origin or co-located code. No timing analysis of any backend was done. |
 | **Zeroisation is best effort** | The core wipes the secrets it owns (seeds, private keys, encapsulation randomness, signing randomness, opened plaintext) and enables the `zeroize` features of ml-kem and ml-dsa. Intermediates inside `hpke`, `p384`, `ml-kem` and `ml-dsa` were not reviewed for the level-5 path; the level-3 review found unwiped stack copies in x-wing and ml-dsa (`rnd`, `rho''`), and similar copies must be assumed. Copies the caller makes (for example through `as_bytes`, or JavaScript/PHP strings) are the caller's. The PHP package wipes its own temporary strings with ext-sodium's native `sodium_memzero` when that extension is loaded and otherwise overwrites them in place; it never calls sodium_compat's polyfill, which always throws (review L5-1). |

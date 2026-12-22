@@ -67,7 +67,7 @@ pqc = { path = ".", features = ["hazmat"] }
 ml-kem = { version = "=0.3.7", default-features = false, features = ["zeroize"] }
 hkdf = { version = "=0.13.0", default-features = false }
 aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes"] }
-p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "ecdh"] }
+p384 = { version = "=0.14.0", default-features = false, features = ["ecdh"] }
 sha3 = { version = "=0.12.0", default-features = false }
 shake = { version = "=0.1.0", default-features = false, features = ["zeroize"] }
 serde = { version = "1", features = ["derive"] }

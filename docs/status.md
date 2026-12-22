@@ -8,8 +8,8 @@
   level-5 rebuild of the same day (decision D12; findings L5-1 to L5-12 below). Neither replaces an
   external one.
 - **The RustCrypto backends are unaudited**: `hpke` 0.15.2 (with its MLKEM1024-P384), `ml-kem`
-  0.3.7, `ml-dsa` 0.1.2, `p384` 0.14.0 and `aes-gcm` 0.11.1 have no published third-party audit
-  known to this project.
+  0.3.7, `ml-dsa` 0.1.3, `p384` 0.14.0, `p521` 0.14.1 and `aes-gcm` 0.11.1 have no published third-party audit
+  known to this project (`docs/security.md` has the `p521` advisory and yank findings).
 - **The PHP package's post-quantum halves are unaudited pure PHP** (`paragonie/pqcrypto_compat`
   0.4.0: ML-KEM-1024 encapsulation, ML-DSA-87 verification), used for public operations only;
   there is no audited PHP alternative for MLKEM1024-P384 (FD §14 Q4).
@@ -21,16 +21,45 @@ seen in the session named; everything else is under "Not run".
 
 | Part | Path | What |
 |---|---|---|
-| Rust core | `crates/pqc` | `seal`/`open` (suite `0x0002`: HPKE base mode, MLKEM1024-P384, HKDF-SHA384, AES-256-GCM), `sign`/`verify` (suite `0x0103`: RFC 10073 ML-DSA-87 + ECDSA P-384, SHA-512), key generation, `key_id`, `check_kem_public_key`/`check_sig_public_key`, shared-secret export (suite `0x0004`, HPKE exporter); retired suites `0x0001`, `0x0003`, `0x0101` give `UnsupportedSuite`; `hazmat` feature with deterministic variants for tests |
+| Rust core | `crates/pqc` | `seal`/`open` (suite `0x0002`: HPKE base mode, MLKEM1024-P384, HKDF-SHA384, AES-256-GCM), `sign`/`verify` (suite `0x0104`: RFC 10073 `id-MLDSA87-ECDSA-P521-SHA512`; the earlier P-384 suite `0x0103` is retired), the external-signer API for an ECDSA key in hardware (`sig_mldsa_*`, `sig_public_key_from_parts`, `sign_prepare`, `sign_finish`; Rust core only), key generation, `key_id`, `check_kem_public_key`/`check_sig_public_key`, shared-secret export (suite `0x0004`, HPKE exporter); retired suites `0x0001`, `0x0003`, `0x0101` give `UnsupportedSuite`; `hazmat` feature with deterministic variants for tests |
 | WebAssembly binding | `crates/pqc-wasm` | the core compiled to `wasm32-unknown-unknown` with `wasm-bindgen` 0.2.130 |
-| TypeScript package | `packages/js` (`@jw-1980/pqc`) | typed wrapper around the WebAssembly build; tests include independent oracles on `@noble/post-quantum` 0.8.0 (`ml_kem1024_p384`, ML-DSA-87) and `@noble/curves` 2.5.0 (P-384), test-only |
+| TypeScript package | `packages/js` (`@jw-1980/pqc`) | typed wrapper around the WebAssembly build; tests include independent oracles on `@noble/post-quantum` 0.8.0 (`ml_kem1024_p384`, ML-DSA-87) and `@noble/curves` 2.5.0 (P-521), test-only |
 | PHP package | `packages/php` (`jw-1980/pqc`) | public operations only (`seal`, `verify`, `keyId`, `checkKemPublicKey`, `checkSigPublicKey`, `kemEncapsulateExport`), installable from the root `composer.json`, independent of the Rust code: ML-KEM-1024 and ML-DSA-87 via `paragonie/pqcrypto_compat`, P-384 and AES-256-GCM via ext-openssl; own HPKE key schedule, combiner, strict DER parser; runtime self-test of the OpenSSL capabilities (`EnvironmentUnsupported`); ext-sodium optional (only its native `sodium_memzero`). No native post-quantum backend |
 | CLI | `crates/pqc-cli` | binary `pqc`: key generation (secrets written with mode 0600, never printed), public-key, check, key-id, seal, open (`--out` creates the plaintext file with mode 0600 and refuses an existing file unless `--force`; on Windows no ACL is set), sign, verify |
-| Contract vectors | `vectors/pqc-v2.json` (schema `pqc-vectors-v2`) | 226 cases (verify 57, open 42, kem_decapsulate_export 31, seal 24, check_kem_public_key 16, kem_encapsulate_export 16, check_sig_public_key 14, sig_public_key 12, kem_public_key 5, key_id 5, sign 4), generated only by `cargo run -p pqc --example gen-vectors`; `pqc-v1.json` removed |
+| Contract vectors | `vectors/pqc-v2.json` (schema `pqc-vectors-v2`) | 233 cases (verify 62, open 43, kem_decapsulate_export 31, seal 24, check_kem_public_key 16, kem_encapsulate_export 16, check_sig_public_key 14, sig_public_key 12, key_id 6, kem_public_key 5, sign 4), generated only by `cargo run -p pqc --example gen-vectors`; `pqc-v1.json` removed |
 | Registry | `registry/suites.json` (schema `pqc-suites-v2`) | built, reserved and retired suites with sizes |
-| Third-party vectors | `vectors/third-party/` | draft-ietf-hpke-pq-05 Appendix A.6; RFC 10073 (`id-MLDSA87-ECDSA-P384-SHA512`); Wycheproof ML-KEM-1024, ML-DSA-87, ECDSA P-384/SHA-384, P-384 ECDH points (provenance and SHA-256 in each README) |
+| Third-party vectors | `vectors/third-party/` | draft-ietf-hpke-pq-05 Appendix A.6; RFC 10073 (`id-MLDSA87-ECDSA-P521-SHA512`); Wycheproof ML-KEM-1024, ML-DSA-87, ECDSA P-521/SHA-512, P-384 and P-521 ECDH points (provenance and SHA-256 in each README) |
 | Checks | `tools/verify.sh` | every local check of all three packages (below); exits 2 ("INCOMPLETE") when a toolchain is missing |
 | CI | `.github/workflows/ci.yml` | job `verify`: `tools/verify.sh` on `ubuntu-latest`; job `php`: the PHP suite in the official `php:8.3-cli`, `php:8.4-cli` and `php:8.5-cli` images, each with and without ext-sodium (`tools/php-in-docker.sh`). Results on GitHub: see the commit's check runs |
+
+## Run in this session (2026-12-22, PQC-AF-31: signature suite 0x0104, ML-DSA-87 + ECDSA P-521)
+
+Everything below was run in this session on Linux x86-64 (PHP 8.3.6, OpenSSL 3.0.13, Node 22, Rust with
+`CARGO_INCREMENTAL=0`). The sections after this one describe the earlier P-384 build of 9 December and are
+history, not the current state; where they name suite `0x0103`, sizes of 96/2689/4733 bytes or the 226
+vectors, the P-521 build replaces them.
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all --check` | clean |
+| `cargo clippy --workspace --all-targets --all-features -- -D warnings`, and `cargo clippy -p pqc -p pqc-wasm --target wasm32-unknown-unknown -- -D warnings` | both clean |
+| `cargo test --workspace --all-features` | exit 0, no failed test (all targets of the workspace, including the new `external_signer` with 8 tests) |
+| `cargo test --workspace` (default features) | all `test result: ok`, no failure |
+| Crypto-crate feature sets, shipped build against test build (`tools/verify.sh`, review F2 check, run by hand) | identical for 43 crates (after the dev-dependency `p384` lost its `ecdsa` feature, which no test uses any more) |
+| RFC 10073 Appendix E, `id-MLDSA87-ECDSA-P521-SHA512` | Rust: `tests/rfc10073.rs` and the unit test of `src/sig.rs` (empty ctx): public key from the RFC's private key equals the RFC's, the RFC signature verifies, DER re-encoding is byte-identical. PHP: `tests/Rfc10073Test.php`. JavaScript: via the vector file. `pk`, `sk`, `s`, `sWithContext` equal the RFC text (compared 2026-12-22) |
+| Wycheproof `ecdsa_secp521r1_sha512_test.json` (542 cases) | Rust and PHP accept exactly the 232 valid and refuse the 310 invalid cases |
+| Wycheproof `ecdh_secp521r1_ecpoint_test.json` (661 cases) | Rust: every operation (632 valid points accepted, 29 refused, including the compressed `acceptable` one); PHP: `P521::publicKey` |
+| `cargo run -p pqc --example gen-vectors` and `tests/vectors.rs` | 233 cases regenerated; the committed file reproduces byte for byte; every case gives its expected result in Rust |
+| JavaScript: `node scripts/build.mjs` (wasm-bindgen CLI 0.2.130), `npm run typecheck`, `npm test` | build ok (wasm 685659 bytes); typecheck clean; 286 passed, 0 failed |
+| JavaScript independent oracle (`@noble/post-quantum` ML-DSA-87 and `@noble/curves` `p521`, sharing no code with RustCrypto) | agrees on public-key derivation, on every verify case of the vector file, on core signatures and on signatures made by noble |
+| PHP: `vendor/bin/phpunit` with the Rust interop helper (`PQC_INTEROP_BIN`) | OK, 198 tests, 4794 assertions, none skipped; `vendor/bin/pint --test` passed |
+| Mutation check | `sign_finish` without its final `verify` makes `external_signer::wrong_key_wrong_m_prime_and_wrong_inputs_are_refused` fail; removing the explicit `0x04` tag test of `ecdsa_public_key` makes no test fail, because `sec1`'s `from_sec1_bytes` already refuses the hybrid tags (the explicit check is kept as defence in depth) |
+
+Not run in this session: `cargo audit` (not installed), the MSRV toolchain check, the run without the
+workspace `--cfg` flags, PHP 8.4/8.5 and the Docker images, the CI jobs (GitHub Actions does not run), a
+timing or constant-time measurement of any backend, and any cross-check with OpenSSL's composite provider,
+Bouncy Castle or .NET `CompositeMLDsa`: OpenSSL here is 3.0.13 (no ML-DSA), and no JVM or .NET toolchain was
+looked for. The noble oracle above is the independent implementation that was available.
 
 ## Run in this session (2026-12-09, level-5 rebuild)
 
