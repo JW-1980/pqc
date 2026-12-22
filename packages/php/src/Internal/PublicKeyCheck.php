@@ -17,7 +17,7 @@ use Jw1980\Pqc\PqcException;
 final class PublicKeyCheck
 {
     public const KEM_PUBLIC_KEY_LENGTH = 1665;
-    public const SIG_PUBLIC_KEY_LENGTH = 2689;
+    public const SIG_PUBLIC_KEY_LENGTH = 2725;
     /** 4 x 384 bytes of 12-bit coefficients of t-hat (FIPS 203 §7.2); then 32 bytes of rho. */
     private const MLKEM_T_LENGTH = 1536;
     private const Q = 3329;
@@ -53,7 +53,7 @@ final class PublicKeyCheck
     }
 
     /**
-     * Length 2689 (every 2592-byte string decodes as an ML-DSA-87 public key) and a P-384 part
+     * Length 2725 (every 2592-byte string decodes as an ML-DSA-87 public key) and a P-521 part
      * that is an uncompressed point on the curve.
      *
      * @throws PqcException InvalidKey
@@ -61,7 +61,7 @@ final class PublicKeyCheck
     public static function sig(string $publicKey): void
     {
         if (\strlen($publicKey) !== self::SIG_PUBLIC_KEY_LENGTH
-            || P384::publicKey(\substr($publicKey, self::MLDSA87_PUBLIC_KEY_LENGTH)) === null) {
+            || P521::publicKey(\substr($publicKey, self::MLDSA87_PUBLIC_KEY_LENGTH)) === null) {
             throw new PqcException(PqcError::InvalidKey);
         }
     }

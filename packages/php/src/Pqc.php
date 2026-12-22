@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Jw1980\Pqc;
 
-use Jw1980\Pqc\Internal\EcdsaP384;
+use Jw1980\Pqc\Internal\EcdsaP521;
 use Jw1980\Pqc\Internal\Environment;
 use Jw1980\Pqc\Internal\PublicKeyCheck;
 use Jw1980\Pqc\Internal\Purpose;
@@ -22,37 +22,37 @@ use ParagonIE\PQCrypto\Compat;
  *
  * Limitation: the post-quantum halves (ML-KEM-1024 encapsulation, ML-DSA-87 verification)
  * run in paragonie/pqcrypto_compat 0.4.0, pure PHP that has not been audited and is not
- * claimed to be constant time. The classical halves (P-384 ECDH and ECDSA, AES-256-GCM,
+ * claimed to be constant time. The classical halves (P-384 ECDH, P-521 ECDSA, AES-256-GCM,
  * SHA-2/SHA-3) run in OpenSSL and PHP's hash extension. See README.md and docs/security.md.
  */
 final class Pqc
 {
     /** Suite id of sealed messages: HPKE base, MLKEM1024-P384 / HKDF-SHA384 / AES-256-GCM. */
     public const SEAL_SUITE_ID = 0x0002;
-    /** Suite id of signatures: composite ML-DSA-87 + ECDSA P-384, SHA-512 (RFC 10073). */
-    public const SIG_SUITE_ID = 0x0103;
+    /** Suite id of signatures: composite ML-DSA-87 + ECDSA P-521, SHA-512 (RFC 10073). */
+    public const SIG_SUITE_ID = 0x0104;
     /** Suite id of export encapsulations: HPKE base exporter, MLKEM1024-P384 / HKDF-SHA384 / export-only. */
     public const EXPORT_SUITE_ID = 0x0004;
     /** Retired suite ids (the former level-3 suites): refused with UnsupportedSuite. */
-    public const RETIRED_SUITE_IDS = [0x0001, 0x0003, 0x0101];
+    public const RETIRED_SUITE_IDS = [0x0001, 0x0003, 0x0101, 0x0103];
     public const SEAL_PUBLIC_KEY_LENGTH = 1665;
     /** Bytes a sealed message adds to its plaintext: suite id (2) + enc (1665) + tag (16). */
     public const SEAL_OVERHEAD = 1683;
-    public const SIG_PUBLIC_KEY_LENGTH = 2689;
+    public const SIG_PUBLIC_KEY_LENGTH = 2725;
     public const SIG_SIGNATURE_MIN_LENGTH = 4637;
-    public const SIG_SIGNATURE_MAX_LENGTH = 4733;
+    public const SIG_SIGNATURE_MAX_LENGTH = 4768;
     public const KEY_ID_LENGTH = 32;
     public const EXPORT_ENCAPSULATION_LENGTH = 1667;
     public const EXPORT_MIN_LENGTH = 16;
     public const EXPORT_MAX_LENGTH = 64;
 
-    private const SIG_SUITE_BYTES = "\x01\x03";
+    private const SIG_SUITE_BYTES = "\x01\x04";
     private const MLDSA87_PUBLIC_KEY_LENGTH = 2592;
     private const MLDSA87_SIGNATURE_LENGTH = 4627;
     /** RFC 10073 §2.2 prefix. */
     private const COMPOSITE_PREFIX = 'CompositeAlgorithmSignatures2025';
-    /** RFC 10073 label of id-MLDSA87-ECDSA-P384-SHA512; also the ML-DSA (FIPS 204) context. */
-    private const COMPOSITE_LABEL = 'COMPSIG-MLDSA87-ECDSA-P384-SHA512';
+    /** RFC 10073 label of id-MLDSA87-ECDSA-P521-SHA512; also the ML-DSA (FIPS 204) context. */
+    private const COMPOSITE_LABEL = 'COMPSIG-MLDSA87-ECDSA-P521-SHA512';
 
     private function __construct() {}
 
@@ -77,9 +77,9 @@ final class Pqc
     }
 
     /**
-     * Verifies a composite ML-DSA-87 + ECDSA P-384 signature (RFC 10073, ctx = purpose).
+     * Verifies a composite ML-DSA-87 + ECDSA P-521 signature (RFC 10073, ctx = purpose).
      * Returns only if both halves verify; otherwise throws. The ECDSA half must be strict DER
-     * (high S is accepted); the P-384 public key must be an uncompressed point on the curve.
+     * (high S is accepted); the P-521 public key must be an uncompressed point on the curve.
      *
      * @throws PqcException InvalidPurpose, InvalidKey, Malformed, UnsupportedSuite or VerifyFailed
      */
@@ -118,7 +118,7 @@ final class Pqc
         // Both halves must verify. The cheap ECDSA check runs first so that a forged signature
         // costs little; the outcome is the same as the core's order, because any failing half
         // gives VerifyFailed.
-        if (!EcdsaP384::verify($ecPublicKey, $mPrime, $ecSignature)
+        if (!EcdsaP521::verify($ecPublicKey, $mPrime, $ecSignature)
             || !self::mldsa87Verify($mldsaPublicKey, $mPrime, $mldsaSignature)) {
             throw new PqcException(PqcError::VerifyFailed);
         }
@@ -126,7 +126,7 @@ final class Pqc
 
     /**
      * Key id: SHA-256 of the raw public key bytes (32 bytes, binary). Accepts a seal public
-     * key (1665 bytes) or a signature public key (2689 bytes); the content is not checked.
+     * key (1665 bytes) or a signature public key (2725 bytes); the content is not checked.
      *
      * @throws PqcException InvalidKey for any other length
      */
@@ -153,8 +153,8 @@ final class Pqc
     }
 
     /**
-     * Checks a signature public key (2689 bytes: ML-DSA-87 || uncompressed P-384 point)
-     * without using it: its length, and a P-384 part that is a point on the curve.
+     * Checks a signature public key (2725 bytes: ML-DSA-87 || uncompressed P-521 point)
+     * without using it: its length, and a P-521 part that is a point on the curve.
      *
      * @throws PqcException InvalidKey
      */

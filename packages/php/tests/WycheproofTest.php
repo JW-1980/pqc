@@ -5,8 +5,9 @@ declare(strict_types=1);
 namespace Jw1980\Pqc\Tests;
 
 use Exception;
-use Jw1980\Pqc\Internal\EcdsaP384;
+use Jw1980\Pqc\Internal\EcdsaP521;
 use Jw1980\Pqc\Internal\P384;
+use Jw1980\Pqc\Internal\P521;
 use Jw1980\Pqc\Pqc;
 use Jw1980\Pqc\Tests\Support\Repo;
 use ParagonIE\PQCrypto\Compat;
@@ -119,15 +120,15 @@ final class WycheproofTest extends TestCase
     }
 
     /**
-     * ecdsa_secp384r1_sha384_test.json through the ECDSA half of Pqc::verify (the package's
+     * ecdsa_secp521r1_sha512_test.json through the ECDSA half of Pqc::verify (the package's
      * strict DER parser, then OpenSSL): the accepted set equals the file's valid set exactly.
      */
-    public function testEcdsaP384StrictDer(): void
+    public function testEcdsaP521StrictDer(): void
     {
         $counts = [true => 0, false => 0];
-        foreach (self::tests('ecdsa_secp384r1_sha384_test.json') as [$group, $test]) {
+        foreach (self::tests('ecdsa_secp521r1_sha512_test.json') as [$group, $test]) {
             $valid = self::isValid($test);
-            $accepted = EcdsaP384::verify(
+            $accepted = EcdsaP521::verify(
                 Repo::unhex($group['publicKey']['uncompressed']),
                 Repo::unhex($test['msg']),
                 Repo::unhex($test['sig']),
@@ -135,7 +136,7 @@ final class WycheproofTest extends TestCase
             self::assertSame($valid, $accepted, "tcId {$test['tcId']}: {$test['comment']}");
             ++$counts[$valid];
         }
-        self::assertSame([true => 194, false => 310], $counts);
+        self::assertSame([true => 232, false => 310], $counts);
     }
 
     /**
@@ -167,5 +168,32 @@ final class WycheproofTest extends TestCase
             ++$counts[$test['result']];
         }
         self::assertSame(['valid' => 771, 'invalid' => 18, 'acceptable' => 1], $counts);
+    }
+
+    /**
+     * ecdh_secp521r1_ecpoint_test.json through the P-521 point check of the signature key: a
+     * public key is taken only as 133 bytes with tag 0x04 on the curve; every other case,
+     * including the one `acceptable` compressed point, is refused, as in the Rust core.
+     */
+    public function testEcdhP521EcPointIsAcceptedOnlyUncompressedOnCurve(): void
+    {
+        $counts = ['valid' => 0, 'invalid' => 0, 'acceptable' => 0];
+        foreach (self::tests('ecdh_secp521r1_ecpoint_test.json') as [, $test]) {
+            $peer = P521::publicKey(Repo::unhex($test['public']));
+            $id = "tcId {$test['tcId']}: {$test['comment']}";
+            switch ($test['result']) {
+                case 'valid':
+                    self::assertNotNull($peer, $id);
+                    break;
+                case 'invalid':
+                case 'acceptable':
+                    self::assertNull($peer, $id);
+                    break;
+                default:
+                    self::fail("unexpected result {$test['result']}");
+            }
+            ++$counts[$test['result']];
+        }
+        self::assertSame(['valid' => 632, 'invalid' => 28, 'acceptable' => 1], $counts);
     }
 }

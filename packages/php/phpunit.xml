@@ -16,6 +16,7 @@
         <testsuite name="vectors">
             <file>tests/VectorsTest.php</file>
             <file>tests/RegistryTest.php</file>
+            <file>tests/Rfc10073Test.php</file>
         </testsuite>
         <testsuite name="api">
             <file>tests/ApiTest.php</file>

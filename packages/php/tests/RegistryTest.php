@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Jw1980\Pqc\Tests;
 
-use Jw1980\Pqc\Internal\EcdsaP384;
+use Jw1980\Pqc\Internal\EcdsaP521;
 use Jw1980\Pqc\Internal\Hpke;
 use Jw1980\Pqc\Internal\MlKem1024P384;
 use Jw1980\Pqc\Internal\Sealer;
@@ -75,7 +75,7 @@ final class RegistryTest extends TestCase
 
     public function testSignatureSuite(): void
     {
-        $suite = self::suite('0x0103');
+        $suite = self::suite('0x0104');
         self::assertSame('built', $suite['status']);
         self::assertSame(Pqc::SIG_SUITE_ID, \hexdec(\substr($suite['id'], 2)));
         self::assertSame(Pqc::SIG_PUBLIC_KEY_LENGTH, $suite['sizes']['public_key']);
@@ -83,10 +83,10 @@ final class RegistryTest extends TestCase
         self::assertSame(Pqc::SIG_SIGNATURE_MAX_LENGTH, $suite['sizes']['signature_max']);
         self::assertSame(2592, $suite['sizes']['public_key_mldsa87']);
         self::assertSame(4627, $suite['sizes']['signature_mldsa87']);
-        self::assertSame(EcdsaP384::SIGNATURE_MIN_LENGTH, $suite['sizes']['signature_ecdsa_min']);
-        self::assertSame(EcdsaP384::SIGNATURE_MAX_LENGTH, $suite['sizes']['signature_ecdsa_max']);
+        self::assertSame(EcdsaP521::SIGNATURE_MIN_LENGTH, $suite['sizes']['signature_ecdsa_min']);
+        self::assertSame(EcdsaP521::SIGNATURE_MAX_LENGTH, $suite['sizes']['signature_ecdsa_max']);
         self::assertSame('CompositeAlgorithmSignatures2025', $suite['components']['prefix']);
-        self::assertSame('COMPSIG-MLDSA87-ECDSA-P384-SHA512', $suite['components']['label']);
+        self::assertSame('COMPSIG-MLDSA87-ECDSA-P521-SHA512', $suite['components']['label']);
         self::assertSame(Pqc::KEY_ID_LENGTH, Repo::json('registry/suites.json')['key_id']['length']);
     }
 
@@ -112,7 +112,7 @@ final class RegistryTest extends TestCase
         $purpose = Repo::unhex($vectors['signatures'][0]['purpose']);
         $message = Repo::unhex($vectors['signatures'][0]['message']);
         foreach (Repo::json('registry/suites.json')['suites'] as $suite) {
-            if ($suite['id'] === '0x0103') {
+            if ($suite['id'] === '0x0104') {
                 continue;
             }
             $id = \pack('n', \hexdec(\substr($suite['id'], 2)));

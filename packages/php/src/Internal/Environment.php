@@ -27,7 +27,11 @@ use Jw1980\Pqc\PqcException;
  *   530f8afb…cb738b (GCM specification, test case 13);
  * - SHA3-256 (empty input), and HMAC with SHA-384 and SHA-512, are available.
  *
- * The functions needed for ECDSA verification (`openssl_verify` with SHA-384) must exist.
+ * - P-521 (ECDSA half of suite 0x0104): d = 1 gives the generator G, d = n - 1 gives -G, G is
+ *   accepted, G with a changed y and a point with x = p are refused.
+ *
+ * The functions needed for ECDSA verification (`openssl_verify` with SHA-384 and SHA-512) must
+ * exist.
  * The strict DER rules of the ECDSA half are this package's own code and do not depend on
  * OpenSSL.
  *
@@ -43,6 +47,14 @@ final class Environment
     private const P = 'fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff';
     /** n - 1. */
     private const N_MINUS_1 = 'ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52972';
+    private const G521_X = '00c6858e06b70404e9cd9e3ecb662395b4429c648139053fb521f828af606b4d3dbaa14b5e77efe75928fe1dc127a2ffa8de3348b3c1856a429bf97e7e31c2e5bd66';
+    private const G521_Y = '011839296a789a3bc0045c8a5fb42c7d1bd998f54449579b446817afbd17273e662c97ee72995ef42640c550b9013fad0761353c7086a272c24088be94769fd16650';
+    /** p - G521_Y: the y-coordinate of -G. */
+    private const G521_NEG_Y = '00e7c6d6958765c43ffba375a04bd382e426670abbb6a864bb97e85042e8d8c199d368118d66a10bd9bf3aaf46fec052f89ecac38f795d8d3dbf77416b89602e99af';
+    /** The field prime p = 2^521 - 1 of P-521. */
+    private const P521_FIELD = '01ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff';
+    /** n - 1 of P-521. */
+    private const N521_MINUS_1 = '01fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffa51868783bf2f966b7fcc0148f709a5d03bb5c9b8899c47aebb6fb71e91386408';
     private const GCM_TAG = '530f8afbc74536b9a963b4f1c4cb738b';
     private const SHA3_256_EMPTY = 'a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a';
     private const FUNCTIONS = [
@@ -86,8 +98,8 @@ final class Environment
         if (!\defined('OPENSSL_VERSION_NUMBER') || \OPENSSL_VERSION_NUMBER < 0x30000000) {
             return 'OpenSSL 3 or later is required';
         }
-        if (!\defined('OPENSSL_ALGO_SHA384')) {
-            return 'OpenSSL has no SHA-384 signature algorithm';
+        if (!\defined('OPENSSL_ALGO_SHA384') || !\defined('OPENSSL_ALGO_SHA512')) {
+            return 'OpenSSL has no SHA-384 or SHA-512 signature algorithm';
         }
         if (!\in_array('sha3-256', \hash_algos(), true) || \hash('sha3-256', '') !== self::SHA3_256_EMPTY) {
             return 'SHA3-256 is not available or wrong';
@@ -116,6 +128,18 @@ final class Environment
             }
             if (P384::ecdh($one, $peer) !== \hex2bin(self::GX)) {
                 return 'P-384 ECDH known answer failed';
+            }
+            $g521 = "\x04" . \hex2bin(self::G521_X) . \hex2bin(self::G521_Y);
+            [, $point521One] = P521::keyPair(\str_pad("\x01", P521::SCALAR_LENGTH, "\x00", \STR_PAD_LEFT));
+            [, $point521MinusOne] = P521::keyPair((string) \hex2bin(self::N521_MINUS_1));
+            if ($point521One !== $g521
+                || $point521MinusOne !== "\x04" . \hex2bin(self::G521_X) . \hex2bin(self::G521_NEG_Y)) {
+                return 'P-521 scalar multiplication known answer failed';
+            }
+            $off521 = \substr($g521, 0, -1) . \chr(\ord($g521[132]) ^ 0x01);
+            $xIsP521 = "\x04" . \hex2bin(self::P521_FIELD) . \hex2bin(self::G521_Y);
+            if (P521::publicKey($g521) === null || P521::publicKey($off521) !== null || P521::publicKey($xIsP521) !== null) {
+                return 'P-521 public point validation does not behave as required';
             }
         } catch (\Throwable $e) {
             while (\function_exists('openssl_error_string') && \openssl_error_string() !== false) {

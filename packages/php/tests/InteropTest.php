@@ -117,6 +117,7 @@ final class InteropTest extends TestCase
             'suite 0x0102' => [$purpose, $m1, "\x01\x02" . \substr($s1, 2), 'UnsupportedSuite'],
             'suite 0x0001 (retired)' => [$purpose, $m1, "\x00\x01" . \substr($s1, 2), 'UnsupportedSuite'],
             'suite 0x0101 (retired)' => [$purpose, $m1, "\x01\x01" . \substr($s1, 2), 'UnsupportedSuite'],
+            'suite 0x0103 (retired)' => [$purpose, $m1, "\x01\x03" . \substr($s1, 2), 'UnsupportedSuite'],
             'suite 0xffff' => [$purpose, $m1, "\xff\xff" . \substr($s1, 2), 'UnsupportedSuite'],
         ];
         // One valid and one invalid half, both orders: halves of two signatures by the same
@@ -126,9 +127,9 @@ final class InteropTest extends TestCase
             ['sign', Repo::unhex($key['private_key']), $purpose, $m1],
             ['sign', Repo::unhex($key['private_key']), $purpose, 'another message'],
         ]);
-        $cases['valid ML-DSA, invalid ECDSA'] = [$purpose, $m1, "\x01\x03" . $mldsa($x) . $ec($y), 'VerifyFailed'];
-        $cases['invalid ML-DSA, valid ECDSA'] = [$purpose, $m1, "\x01\x03" . $mldsa($y) . $ec($x), 'VerifyFailed'];
-        $cases['both halves recombined (control)'] = [$purpose, $m1, "\x01\x03" . $mldsa($x) . $ec($x), null];
+        $cases['valid ML-DSA, invalid ECDSA'] = [$purpose, $m1, "\x01\x04" . $mldsa($x) . $ec($y), 'VerifyFailed'];
+        $cases['invalid ML-DSA, valid ECDSA'] = [$purpose, $m1, "\x01\x04" . $mldsa($y) . $ec($x), 'VerifyFailed'];
+        $cases['both halves recombined (control)'] = [$purpose, $m1, "\x01\x04" . $mldsa($x) . $ec($x), null];
 
         $requests = [];
         foreach ($cases as $name => [$p, $m, $s, $error]) {
