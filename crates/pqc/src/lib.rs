@@ -77,7 +77,11 @@ pub use error::Error;
 pub use export::{kem_decapsulate_export, kem_encapsulate_export};
 pub use kem::{check_kem_public_key, kem_generate, kem_public_key, open, seal};
 pub use secret::{KemSeed, Secret, SigPrivateKey};
-pub use sig::{check_sig_public_key, sig_generate, sig_public_key, sign, verify};
+pub use sig::{
+    EcdsaSignatureFormat, PreparedSignature, check_sig_public_key, sig_generate,
+    sig_mldsa_generate, sig_mldsa_public_key, sig_public_key, sig_public_key_from_parts, sign,
+    sign_finish, sign_prepare, verify,
+};
 
 use sha2::{Digest, Sha256};
 

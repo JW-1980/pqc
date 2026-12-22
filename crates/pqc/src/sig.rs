@@ -126,6 +126,149 @@ pub fn sign(private: &[u8], purpose: &[u8], message: &[u8]) -> Result<Vec<u8>, E
     )
 }
 
+// ---------------------------------------------------------------------------------------
+// External ECDSA signer (RFC 10073 §3.2: "component private keys stored in separate software or
+// hardware keystores"): the ML-DSA-87 half is signed here from its 32-byte seed, the P-521 half
+// by a hardware key (Android Keystore, Windows CNG) that never leaves its module.
+//
+// The two component keys must never be used on their own anywhere else, in particular not the
+// P-521 key for another purpose or protocol and not the ML-DSA-87 seed outside this suite
+// (RFC 10073 §9.3 key reuse): a component signature made outside the composite loses the
+// binding of the composite label, the purpose and the other half. `docs/security.md` has the
+// rule for callers.
+
+/// The 32-byte seed of the ML-DSA-87 half of a composite private key, as the signer holds it
+/// when the ECDSA half lives in hardware (RFC 10073 §4.2: the ML-DSA private key is the seed).
+pub fn sig_mldsa_generate() -> Result<(Secret<MLDSA_SEED_LEN>, Vec<u8>), Error> {
+    let mut seed = Secret::new([0u8; MLDSA_SEED_LEN]);
+    os_random(seed.as_mut())?;
+    let public_key = sig_mldsa_public_key(seed.as_bytes())?;
+    Ok((seed, public_key))
+}
+
+/// The 2592-byte ML-DSA-87 public key of a 32-byte seed; [`Error::InvalidKey`] for any other
+/// length.
+pub fn sig_mldsa_public_key(seed: &[u8]) -> Result<Vec<u8>, Error> {
+    let ml = mldsa_signing_key(seed)?;
+    Ok(ml.verifying_key().encode().to_vec())
+}
+
+/// Builds the 2725-byte composite public key from the ML-DSA-87 public key (2592 bytes) and the
+/// public point of an external P-521 key as an uncompressed SEC1 point (133 bytes, tag `0x04`).
+/// The point is checked like [`check_sig_public_key`] does (`x`, `y` below `p`, on the curve);
+/// any failure, also a wrong length, is [`Error::InvalidKey`].
+pub fn sig_public_key_from_parts(mldsa_public: &[u8], p521_point: &[u8]) -> Result<Vec<u8>, Error> {
+    if mldsa_public.len() != MLDSA87_PUBLIC_KEY_LEN {
+        return Err(Error::InvalidKey);
+    }
+    ecdsa_public_key(p521_point).ok_or(Error::InvalidKey)?;
+    Ok([mldsa_public, p521_point].concat())
+}
+
+/// How an external signer encodes its ECDSA signature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EcdsaSignatureFormat {
+    /// DER `Ecdsa-Sig-Value` (Android Keystore, Windows CNG `BCryptSignHash` with ANSI X9.62
+    /// output where offered), parsed as strictly as in [`verify`].
+    Der,
+    /// `r || s`, 66 bytes each (IEEE P1363; Windows CNG `NCryptSignHash`, WebCrypto).
+    Raw,
+}
+
+/// The output of [`sign_prepare`]: what the external P-521 signer must sign, and the finished
+/// ML-DSA-87 half.
+#[derive(Clone, Debug)]
+pub struct PreparedSignature {
+    m_prime: Vec<u8>,
+    prehash: [u8; 64],
+    mldsa_signature: Vec<u8>,
+}
+
+impl PreparedSignature {
+    /// The message representative `M'` (RFC 10073 §3.2). A signer that hashes by itself
+    /// (`SHA512withECDSA` in the Android Keystore) signs these bytes.
+    pub fn message_representative(&self) -> &[u8] {
+        &self.m_prime
+    }
+
+    /// `SHA-512(M')`. A signer that takes a digest (Windows CNG) signs these 64 bytes as they
+    /// are, never padded: ECDSA P-521 with SHA-512 is `ecdsa-with-SHA512` over `M'`.
+    pub fn prehash(&self) -> &[u8; 64] {
+        &self.prehash
+    }
+
+    /// The 4627-byte ML-DSA-87 signature over `M'` (hedged), already final.
+    pub fn mldsa_signature(&self) -> &[u8] {
+        &self.mldsa_signature
+    }
+}
+
+/// First step of signing with an external ECDSA key: builds `M'` for `purpose` and `message`
+/// and signs it with the ML-DSA-87 key of the 32-byte `mldsa_seed` (hedged, 32 fresh random
+/// bytes). Errors: [`Error::InvalidPurpose`], [`Error::InvalidKey`] (seed length),
+/// [`Error::RandomnessUnavailable`].
+pub fn sign_prepare(
+    mldsa_seed: &[u8],
+    purpose: &[u8],
+    message: &[u8],
+) -> Result<PreparedSignature, Error> {
+    let ctx_len = purpose::check(purpose)?;
+    let ml = mldsa_signing_key(mldsa_seed)?;
+    let m_prime = message_representative(COMPOSITE_LABEL, ctx_len, purpose, message);
+    let mut rnd = Zeroizing::new([0u8; 32]);
+    os_random(rnd.as_mut())?;
+    let ml_sig = ml
+        .sign_randomized(&m_prime, COMPOSITE_LABEL, &mut FixedRng::new(rnd.as_ref()))
+        .expect("ML-DSA-87 signing cannot fail here");
+    Ok(PreparedSignature {
+        prehash: Sha512::digest(&m_prime).into(),
+        m_prime,
+        mldsa_signature: ml_sig.encode().to_vec(),
+    })
+}
+
+/// Second step: combines the ML-DSA-87 half of `prepared` with the signature the external key
+/// made over `M'` (or its SHA-512), in `format`. The ECDSA signature is parsed strictly,
+/// converted to low S (what [`sign`] emits) and re-encoded as DER; then the **whole composite
+/// signature is verified** with `public_key`, `purpose` and `message` before it is returned.
+///
+/// Errors: [`Error::Malformed`] when the ECDSA signature does not parse in `format` (wrong
+/// length, not strict DER, `r` or `s` zero or not below `n`); [`Error::VerifyFailed`] when the
+/// result does not verify, which covers a signature of another key, over another `M'`, or
+/// another purpose or message; the key and purpose errors of [`verify`].
+pub fn sign_finish(
+    public_key: &[u8],
+    purpose: &[u8],
+    message: &[u8],
+    prepared: &PreparedSignature,
+    ecdsa_signature: &[u8],
+    format: EcdsaSignatureFormat,
+) -> Result<Vec<u8>, Error> {
+    let parsed = match format {
+        EcdsaSignatureFormat::Der => parse_ecdsa_der(ecdsa_signature),
+        EcdsaSignatureFormat::Raw => p521::ecdsa::Signature::try_from(ecdsa_signature).ok(),
+    }
+    .ok_or(Error::Malformed)?;
+    let der = encode_ecdsa_der(&parsed.normalize_s());
+    let mut out = Vec::with_capacity(SUITE_ID_LEN + MLDSA87_SIGNATURE_LEN + der.len());
+    out.extend_from_slice(&SIG_SUITE_ID.to_be_bytes());
+    out.extend_from_slice(&prepared.mldsa_signature);
+    out.extend_from_slice(&der);
+    verify(public_key, purpose, message, &out)?;
+    Ok(out)
+}
+
+fn mldsa_signing_key(seed: &[u8]) -> Result<ExpandedSigningKey<MlDsa87>, Error> {
+    if seed.len() != MLDSA_SEED_LEN {
+        return Err(Error::InvalidKey);
+    }
+    let mut s = ml_dsa::Seed::default();
+    s.copy_from_slice(seed);
+    let ml = ExpandedSigningKey::<MlDsa87>::from_seed(&s);
+    s.zeroize();
+    Ok(ml)
+}
+
 /// Verifies a composite signature. Accepts only if both the ML-DSA-87 and the ECDSA P-521
 /// signature verify over `M'`.
 ///
