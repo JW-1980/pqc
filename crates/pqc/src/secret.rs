@@ -11,9 +11,9 @@ pub struct Secret<const N: usize>([u8; N]);
 /// The 32-byte private seed of a seal key pair (the MLKEM1024-P384 decapsulation key seed).
 pub type KemSeed = Secret<32>;
 
-/// The 96-byte private key of a signing key pair: ML-DSA-87 seed (32) || the RFC 5915
-/// `ECPrivateKey` DER of the P-384 scalar (64), the RFC 10073 §5.2 composite private key.
-pub type SigPrivateKey = Secret<96>;
+/// The 114-byte private key of a signing key pair: ML-DSA-87 seed (32) || the RFC 5915
+/// `ECPrivateKey` DER of the P-521 scalar (82), the RFC 10073 §4 composite private key.
+pub type SigPrivateKey = Secret<114>;
 
 impl<const N: usize> Secret<N> {
     pub(crate) fn new(bytes: [u8; N]) -> Self {

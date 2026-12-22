@@ -11,15 +11,15 @@ The PHP package of the pqc library: the **public** operations only, at security 
 | Method | Does |
 |---|---|
 | `Pqc::seal(string $publicKey, string $purpose, string $aad, string $plaintext): string` | Encrypts to a recipient's 1665-byte MLKEM1024-P384 public key (suite `0x0002`: HPKE base mode, MLKEM1024-P384 / HKDF-SHA384 / AES-256-GCM). Output is `strlen($plaintext) + 1683` bytes. |
-| `Pqc::verify(string $publicKey, string $purpose, string $message, string $signature): void` | Verifies a composite ML-DSA-87 + ECDSA P-384 signature (suite `0x0103`, RFC 10073, 4637 to 4733 bytes) against a 2689-byte public key. Returns only if **both** halves verify; throws otherwise. |
-| `Pqc::keyId(string $publicKey): string` | SHA-256 of a 1665- or 2689-byte public key (32 raw bytes). |
+| `Pqc::verify(string $publicKey, string $purpose, string $message, string $signature): void` | Verifies a composite ML-DSA-87 + ECDSA P-521 signature (suite `0x0104`, RFC 10073 `id-MLDSA87-ECDSA-P521-SHA512`, 4637 to 4768 bytes) against a 2725-byte public key. Returns only if **both** halves verify; throws otherwise. |
+| `Pqc::keyId(string $publicKey): string` | SHA-256 of a 1665- or 2725-byte public key (32 raw bytes). |
 | `Pqc::checkKemPublicKey(string $publicKey): void` | Exactly the checks `seal` runs on a public key; throws `InvalidKey`. |
-| `Pqc::checkSigPublicKey(string $publicKey): void` | Length and a valid uncompressed P-384 point; throws `InvalidKey`. |
+| `Pqc::checkSigPublicKey(string $publicKey): void` | Length and a valid uncompressed P-521 point; throws `InvalidKey`. |
 | `Pqc::kemEncapsulateExport(string $publicKey, string $purpose, int $length): array` | `['encapsulation' => 1667 bytes, 'secret' => $length bytes]`, suite `0x0004` (HPKE exporter), `$length` 16 to 64. |
 
 All arguments and results are raw byte strings. `purpose` is 1 to 255 bytes of printable ASCII
 (`0x20`–`0x7e`), by convention `<product>/<use>/v<n>`; a message sealed or signed for one purpose
-never opens or verifies under another. The level-3 suites `0x0001`, `0x0003` and `0x0101` are
+never opens or verifies under another. The suites `0x0001`, `0x0003`, `0x0101` (level 3) and `0x0103` (ML-DSA-87 + ECDSA P-384) are
 retired: `verify` throws `UnsupportedSuite` for them (`Pqc::RETIRED_SUITE_IDS`).
 
 ## Why only public operations
@@ -56,7 +56,7 @@ servers that run PHP only store ciphertext and check signatures. So there is **n
   hybrid P-384 points; this package checks the length and the `0x04` tag itself before it hands a
   point to OpenSSL, which then checks the coordinates and the curve equation.
 - **Signatures are malleable by anyone.** `verify` accepts high S (RFC 10073 does not require low
-  S; the RFC's own vector is high-S), so anyone, not only the signer, can turn a valid signature
+  S; in the RFC's P-521 example `s` (empty ctx) is high-S and `sWithContext` is low-S), so anyone, not only the signer, can turn a valid signature
   into a second valid one for the same message. Never use signature bytes as a unique id, a
   deduplication or database key or a replay token; identify the signed message (`docs/security.md`,
   rule 2).
@@ -102,7 +102,7 @@ which inputs are checked are those of the Rust core (`vectors/README.md`, *Error
 |---|---|
 | `seal` | purpose → public key length (1665) → ML-KEM encapsulation-key check → P-384 part an uncompressed curve point (all `InvalidKey`) → randomness |
 | `kemEncapsulateExport` | purpose → length 16..64 (`InvalidLength`) → public key as in `seal` (`InvalidKey`) → randomness |
-| `verify` | purpose → public key length (2689, `InvalidKey`) → shorter than 2 (`Malformed`) → suite ≠ `0x0103` (`UnsupportedSuite`) → length outside 4637..4733 (`Malformed`) → anything else, including an invalid P-384 key and non-strict DER, `VerifyFailed` |
+| `verify` | purpose → public key length (2725, `InvalidKey`) → shorter than 2 (`Malformed`) → suite ≠ `0x0104` (`UnsupportedSuite`) → length outside 4637..4768 (`Malformed`) → anything else, including an invalid P-521 key and non-strict DER, `VerifyFailed` |
 | `checkKemPublicKey` / `checkSigPublicKey` | length → content (both `InvalidKey`) |
 | `keyId` | length (`InvalidKey`) |
 
@@ -122,8 +122,8 @@ dependency of `pqcrypto_compat`; without ext-sodium its autoloader defines a use
 `tests/RuntimeTest.php`). No other sodium_compat function is on any code path of this package.
 
 **Runtime self-test.** At the first operation that needs OpenSSL, the package checks, once per
-process, what it delegates (`src/Internal/Environment.php`): OpenSSL 3 or later; P-384 known
-answers for the scalars 1 and n − 1 and for ECDH; refusal of an off-curve point and of a point
+process, what it delegates (`src/Internal/Environment.php`): OpenSSL 3 or later; P-384 and P-521 known
+answers for the scalars 1 and n − 1 (P-384 also for ECDH); refusal of an off-curve point and of a point
 with x = p; AES-256-GCM, SHA3-256 and HMAC-SHA-384/512 known answers. If any check fails, every
 operation except `keyId` throws `PqcException` with `EnvironmentUnsupported`, before it looks at
 its input, and keeps doing so (fail closed). `Environment::problem()` (internal) names the failed
@@ -158,17 +158,23 @@ The first call in a fresh process (what a web request without persistent workers
 vary between runs on a shared container; measure on your own host with the same script before
 relying on them in a request path.
 
+Neither `paragonie/pqcrypto_compat` 0.4.0 nor `paragonie/ext-pqcrypto` offers the composite or any
+ECDSA (checked 2026-12-22: the package sources contain neither, and the extension's description
+lists ML-KEM, X-Wing, ML-DSA and SLH-DSA), so only the thin RFC 10073 layer (`M'`, the order of
+the halves, the framing) is written here, on top of both libraries.
+
 ## What is implemented here and what comes from libraries
 
 | Piece | Source |
 |---|---|
 | ML-KEM-1024 encapsulation, including the FIPS 203 §7.2 encapsulation-key (modulus) check | `paragonie/pqcrypto_compat` 0.4.0 (`MLKem1024::encapsulateInternal`) |
-| P-384: point validation, ephemeral key from a scalar, ECDH, ECDSA-with-SHA384 verification | ext-openssl (`openssl_pkey_get_public`, `openssl_pkey_new`, `openssl_pkey_derive`, `openssl_verify`) |
+| P-384: point validation, ephemeral key from a scalar, ECDH (KEM) | ext-openssl (`openssl_pkey_get_public`, `openssl_pkey_new`, `openssl_pkey_derive`) |
+| P-521: point validation; ECDSA-with-SHA512 verification of the signature half | ext-openssl (`openssl_pkey_get_public`, `openssl_verify` with `OPENSSL_ALGO_SHA512`) |
 | ML-DSA-87 verification | `paragonie/pqcrypto_compat` 0.4.0 (`Compat::mldsa87_verify` with the FIPS 204 context) |
 | AES-256-GCM, SHA-384/512, SHA3-256, HMAC, HKDF | ext-openssl, ext-hash |
 | MLKEM1024-P384 combiner (`src/Internal/MlKem1024P384.php`) | **written here**: `SHA3-256(ss_PQ ‖ ss_T ‖ ct_T ‖ ek_T ‖ "MLKEM1024-P384")` |
 | RFC 9180 base-mode key schedule, single-shot seal and exporter (`src/Internal/Hpke.php`) | **written here** |
-| Tag check of P-384 points, strict DER parser for ECDSA signatures (`src/Internal/P384.php`, `src/Internal/EcdsaP384.php`) | **written here** |
+| Tag check of P-384 and P-521 points, strict DER reader for ECDSA signatures (`src/Internal/P384.php`, `src/Internal/P521.php`, `src/Internal/EcdsaP521.php`); no DER writer, since PHP only verifies. OpenSSL's own parser accepts BER and non-minimal forms, so the strict reader runs first | **written here** |
 | RFC 10073 message representative `M'`, the framing, the checks | **written here** |
 
 The combiner and the HPKE key schedule are written here because no maintained PHP library offers
@@ -200,8 +206,8 @@ Suites: `vectors` (all applicable cases of `vectors/pqc-v2.json` and the registr
 (including `HpkePqTest`: draft-ietf-hpke-pq-05 Appendix A.6 and the combiner's binding of every
 input, and `RuntimeTest`: wiping with sodium_compat's throwing polyfill in place, and the
 fail-closed self-test with an OpenSSL function disabled, both in a subprocess of the same PHP), `wycheproof` (ML-DSA-87 verify, ML-KEM-1024
-encapsulation keys and known answers, ECDSA P-384/SHA-384 through the strict DER parser and
-OpenSSL, P-384 ECDH points, including all negative cases), `interop` (against the Rust core;
+encapsulation keys and known answers, ECDSA P-521/SHA-512 through the strict DER parser and
+OpenSSL, P-384 and P-521 ECDH points, including all negative cases), `interop` (against the Rust core;
 skipped with a reason if the helper is not built; `PQC_INTEROP_BIN` overrides its path).
 
 Install with a Composer `vcs` repository on the GitHub repository; the root `composer.json` maps

@@ -2,13 +2,13 @@
 //!
 //! This crate is the Rust core described in `docs/functional-design.md`:
 //!
-//! All built suites are security level 5 (FD decision D12): ML-KEM-1024 and ML-DSA-87, each
-//! combined with NIST P-384.
+//! All built suites are security level 5 (FD decision D12): ML-KEM-1024 and ML-DSA-87, combined
+//! with NIST P-384 (seal, export) and NIST P-521 (signatures, decision PQC-AF-31).
 //!
 //! * **Seal / open** (suite `0x0002`): HPKE (RFC 9180) base mode, single shot, with the
 //!   MLKEM1024-P384 KEM (`0x0051`, draft-ietf-hpke-pq), HKDF-SHA384 and AES-256-GCM.
-//! * **Sign / verify** (suite `0x0103`): composite ML-DSA-87 + ECDSA P-384 with SHA-512
-//!   pre-hash (RFC 10073, `MLDSA87-ECDSA-P384-SHA512`): the bytes after the two-byte suite id
+//! * **Sign / verify** (suite `0x0104`): composite ML-DSA-87 + ECDSA P-521 with SHA-512
+//!   pre-hash (RFC 10073, `id-MLDSA87-ECDSA-P521-SHA512`): the bytes after the two-byte suite id
 //!   are exactly the RFC 10073 signature. ML-DSA signing and ECDSA nonces are hedged; the
 //!   ECDSA DER is parsed strictly (`docs/security.md`).
 //! * **Shared-secret export** (suite `0x0004`): the HPKE exporter with the export-only AEAD
@@ -17,11 +17,12 @@
 //! * **Public-key checks**: [`check_kem_public_key`], [`check_sig_public_key`]. A seal public
 //!   key is `ML-KEM-1024 ek (1568) || P-384 uncompressed point (97)`.
 //!
-//! The level-3 suites `0x0001`, `0x0003` and `0x0101` are retired: their ids stay reserved and
-//! every operation on them returns [`Error::UnsupportedSuite`].
+//! The suites `0x0001`, `0x0003`, `0x0101` (level 3) and `0x0103` (ML-DSA-87 + ECDSA P-384,
+//! replaced by `0x0104`) are retired: their ids stay reserved and every operation on them
+//! returns [`Error::UnsupportedSuite`].
 //!
-//! Private keys: a 32-byte seed for the KEM; 96 bytes for signatures (ML-DSA-87 seed ||
-//! RFC 5915 `ECPrivateKey` DER, RFC 10073 §5.2). Every sealed message and signature starts
+//! Private keys: a 32-byte seed for the KEM; 114 bytes for signatures (ML-DSA-87 seed ||
+//! RFC 5915 `ECPrivateKey` DER, RFC 10073 §4). Every sealed message and signature starts
 //! with a two-byte big-endian suite id. Every operation takes a `purpose` label (1 to 255
 //! bytes of printable ASCII, `0x20..=0x7e`), which is bound into the cryptography.
 //!
@@ -76,13 +77,17 @@ pub use error::Error;
 pub use export::{kem_decapsulate_export, kem_encapsulate_export};
 pub use kem::{check_kem_public_key, kem_generate, kem_public_key, open, seal};
 pub use secret::{KemSeed, Secret, SigPrivateKey};
-pub use sig::{check_sig_public_key, sig_generate, sig_public_key, sign, verify};
+pub use sig::{
+    EcdsaSignatureFormat, PreparedSignature, check_sig_public_key, sig_generate,
+    sig_mldsa_generate, sig_mldsa_public_key, sig_public_key, sig_public_key_from_parts, sign,
+    sign_finish, sign_prepare, verify,
+};
 
 use sha2::{Digest, Sha256};
 
 /// Key id of a public key: the SHA-256 of its raw bytes (FD §4.3).
 ///
-/// Accepts a seal public key (1665 bytes) or a signature public key (2689 bytes); any
+/// Accepts a seal public key (1665 bytes) or a signature public key (2725 bytes); any
 /// other length is [`Error::InvalidKey`]. The key's content is not otherwise checked.
 pub fn key_id(public_key: &[u8]) -> Result<[u8; 32], Error> {
     match public_key.len() {

@@ -19,16 +19,16 @@ enum PqcError: string
 
     /**
      * A public key has the wrong length or fails its content checks: the ML-KEM part fails the
-     * FIPS 203 encapsulation-key check (seal keys), or the P-384 part is not an uncompressed
-     * (0x04) point on the curve (seal and signature keys).
+     * FIPS 203 encapsulation-key check (seal keys), or the P-384 part (seal keys) or the P-521 part
+     * (signature keys) is not an uncompressed (0x04) point on the curve.
      */
     case InvalidKey = 'InvalidKey';
 
-    /** The first two bytes of a signature are not the built signature suite 0x0103 (the retired
-     * suites 0x0001, 0x0003 and 0x0101 included). */
+    /** The first two bytes of a signature are not the built signature suite 0x0104 (the retired
+     * suites 0x0001, 0x0003, 0x0101 and 0x0103 included). */
     case UnsupportedSuite = 'UnsupportedSuite';
 
-    /** The signature is too short or its length is outside 4637..4733 bytes for suite 0x0103. */
+    /** The signature is too short or its length is outside 4637..4768 bytes for suite 0x0104. */
     case Malformed = 'Malformed';
 
     /** Either half of the composite signature does not verify. */

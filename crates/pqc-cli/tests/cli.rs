@@ -134,7 +134,7 @@ fn sign_verify_round_trip_and_refusal() {
     let d = dir();
     let (sk, pk, sig) = (d.join("sig.key"), d.join("sig.pub"), d.join("m.sig"));
     let pk_bytes = ok(&["sig-keygen", "--secret-out", s(&sk)], b"");
-    assert_eq!(pk_bytes.len(), 2689, "public key on stdout");
+    assert_eq!(pk_bytes.len(), 2725, "public key on stdout");
     std::fs::write(&pk, &pk_bytes).unwrap();
     ok(
         &[

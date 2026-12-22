@@ -8,7 +8,7 @@ use OpenSSLAsymmetricKey;
 
 /**
  * NIST P-384 through ext-openssl (OpenSSL 3): public-point validation, scalar-base
- * multiplication and ECDH, for the MLKEM1024-P384 KEM and the ECDSA half of suite 0x0103.
+ * multiplication and ECDH, for the MLKEM1024-P384 KEM (the ECDSA half of the signature suite is P-521, see {@see P521}).
  *
  * Points are 97-byte uncompressed SEC1 encodings (`04 || x || y`). OpenSSL also accepts the
  * compressed (02/03) and hybrid (06/07) forms, which the Rust core refuses, so the tag and the

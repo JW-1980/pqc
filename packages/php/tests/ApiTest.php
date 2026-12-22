@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 namespace Jw1980\Pqc\Tests;
 
-use Jw1980\Pqc\Internal\EcdsaP384;
+use Jw1980\Pqc\Internal\EcdsaP521;
+use Jw1980\Pqc\Internal\P521;
 use Jw1980\Pqc\Pqc;
 use Jw1980\Pqc\PqcError;
 use Jw1980\Pqc\PqcException;
@@ -98,7 +99,7 @@ final class ApiTest extends TestCase
     public function testSealKeyLengths(): void
     {
         $pk = self::kemPublicKey();
-        foreach (['', \substr($pk, 0, 1664), $pk . "\x00", \substr($pk, 0, 1568), \str_repeat("\x00", 2689), \str_repeat("\x00", 1216)] as $key) {
+        foreach (['', \substr($pk, 0, 1664), $pk . "\x00", \substr($pk, 0, 1568), \str_repeat("\x00", 2725), \str_repeat("\x00", 1216)] as $key) {
             VectorsTest::assertErrorName('InvalidKey', static fn() => Pqc::seal($key, 'pqc/api/v1', '', 'x'));
         }
     }
@@ -154,8 +155,9 @@ final class ApiTest extends TestCase
         VectorsTest::assertErrorName('Malformed', static fn() => Pqc::verify($pk, $purpose, $message, "\x01"));
         VectorsTest::assertErrorName('UnsupportedSuite', static fn() => Pqc::verify($pk, $purpose, $message, "\x00\x01"));
         VectorsTest::assertErrorName('UnsupportedSuite', static fn() => Pqc::verify($pk, $purpose, $message, "\x01\x01" . \substr($signature, 2)));
+        VectorsTest::assertErrorName('UnsupportedSuite', static fn() => Pqc::verify($pk, $purpose, $message, "\x01\x03" . \substr($signature, 2)));
         VectorsTest::assertErrorName('UnsupportedSuite', static fn() => Pqc::verify($pk, $purpose, $message, $badSuite . \str_repeat('x', 200)));
-        VectorsTest::assertErrorName('Malformed', static fn() => Pqc::verify($pk, $purpose, $message, "\x01\x03"));
+        VectorsTest::assertErrorName('Malformed', static fn() => Pqc::verify($pk, $purpose, $message, "\x01\x04"));
         VectorsTest::assertErrorName('Malformed', static fn() => Pqc::verify($pk, $purpose, $message, \substr($signature, 0, Pqc::SIG_SIGNATURE_MIN_LENGTH - 1)));
         VectorsTest::assertErrorName('Malformed', static fn() => Pqc::verify($pk, $purpose, $message, \str_pad($signature, Pqc::SIG_SIGNATURE_MAX_LENGTH + 1, "\x00")));
         // Within the length range, a shorter or longer DER half is a failed verification.
@@ -171,7 +173,7 @@ final class ApiTest extends TestCase
         foreach ([2, 3, 1000, 2 + 4627 - 1, 2 + 4627, 2 + 4627 + 1, 2 + 4627 + 5, \strlen($signature) - 1] as $i) {
             VectorsTest::assertErrorName('VerifyFailed', static fn() => Pqc::verify($pk, $purpose, $message, $flip($signature, $i)));
         }
-        foreach ([0, 2591, 2592, 2600, 2688] as $i) {
+        foreach ([0, 2591, 2592, 2600, 2724] as $i) {
             VectorsTest::assertErrorName('VerifyFailed', static fn() => Pqc::verify($flip($pk, $i), $purpose, $message, $signature));
         }
         VectorsTest::assertErrorName('VerifyFailed', static fn() => Pqc::verify($pk, $purpose, $flip($message, 0), $signature));
@@ -278,19 +280,59 @@ final class ApiTest extends TestCase
     {
         [, , , $signature] = self::signature();
         $der = \substr($signature, 2 + 4627);
-        self::assertNotNull(EcdsaP384::parseDer($der));
-        self::assertNull(EcdsaP384::parseDer($der . "\x00"), 'trailing byte after the SEQUENCE');
+        self::assertNotNull(EcdsaP521::parseDer($der));
+        self::assertNull(EcdsaP521::parseDer($der . "\x00"), 'trailing byte after the SEQUENCE');
         $inner = $der . "\x00";
-        $inner[1] = \chr(\ord($inner[1]) + 1);
-        self::assertNull(EcdsaP384::parseDer($inner), 'trailing byte inside the SEQUENCE');
-        self::assertNull(EcdsaP384::parseDer("\x30\x81" . \substr($der, 1)), 'long-form length');
-        self::assertNull(EcdsaP384::parseDer("\x31" . \substr($der, 1)), 'wrong tag');
-        $enc = static fn(string $r, string $s): string => "\x30" . \chr(4 + \strlen($r) + \strlen($s))
-            . "\x02" . \chr(\strlen($r)) . $r . "\x02" . \chr(\strlen($s)) . $s;
-        self::assertNotNull(EcdsaP384::parseDer($enc("\x01", "\x01")));
-        self::assertNull(EcdsaP384::parseDer($enc("\x00\x01", "\x01")), 'non-minimal leading zero');
-        self::assertNull(EcdsaP384::parseDer($enc("\x81", "\x01")), 'negative');
-        self::assertNull(EcdsaP384::parseDer($enc("\x00", "\x01")), 'zero');
-        self::assertNull(EcdsaP384::parseDer($enc('', "\x01")), 'empty INTEGER');
+        $inner[\ord($der[1]) === 0x81 ? 2 : 1] = \chr(\ord($inner[\ord($der[1]) === 0x81 ? 2 : 1]) + 1);
+        self::assertNull(EcdsaP521::parseDer($inner), 'trailing byte inside the SEQUENCE');
+        self::assertNull(EcdsaP521::parseDer("\x31" . \substr($der, 1)), 'wrong tag');
+        $enc = static function (string $r, string $s): string {
+            $content = "\x02" . \chr(\strlen($r)) . $r . "\x02" . \chr(\strlen($s)) . $s;
+            $length = \strlen($content);
+
+            return "\x30" . ($length < 0x80 ? \chr($length) : "\x81" . \chr($length)) . $content;
+        };
+        self::assertNotNull(EcdsaP521::parseDer($enc("\x01", "\x01")));
+        self::assertNull(EcdsaP521::parseDer($enc("\x00\x01", "\x01")), 'non-minimal leading zero');
+        self::assertNull(EcdsaP521::parseDer($enc("\x81", "\x01")), 'negative');
+        self::assertNull(EcdsaP521::parseDer($enc("\x00", "\x01")), 'zero');
+        self::assertNull(EcdsaP521::parseDer($enc('', "\x01")), 'empty INTEGER');
+        // Length forms: a two-byte long form where one byte suffices, a short form where the
+        // long form is required, and a long form of a short length.
+        self::assertNull(EcdsaP521::parseDer("\x30\x81\x06\x02\x01\x01\x02\x01\x01"), 'long form of a short length');
+        self::assertNull(EcdsaP521::parseDer("\x30\x82\x00\x06\x02\x01\x01\x02\x01\x01"), 'two-byte long form');
+        $maximal = \str_repeat("\x01", 66);
+        $long = $enc("\x01" . $maximal, "\x01" . $maximal);
+        self::assertNull(EcdsaP521::parseDer($long), '67-byte INTEGER (above the order)');
+        // r = n - 1 and s = 1 are the largest and smallest valid values; r = n is refused.
+        $nMinus1 = \substr(P521::ORDER, 0, 65) . \chr(\ord(P521::ORDER[65]) - 1);
+        self::assertNotNull(EcdsaP521::parseDer($enc(\ltrim($nMinus1, "\x00"), "\x01")));
+        self::assertNull(EcdsaP521::parseDer($enc(\ltrim(P521::ORDER, "\x00"), "\x01")), 'r = n');
+        // 66-byte values above n: 2^520 * 2 (top byte 0x02) and p = 2^521 - 1.
+        self::assertNull(EcdsaP521::parseDer($enc("\x02" . \str_repeat("\x00", 65), "\x01")), 'r = 2^521');
+        self::assertNull(EcdsaP521::parseDer($enc("\x01" . \str_repeat("\xff", 65), "\x01")), 'r = p');
+    }
+
+    /** A P-521 part that is not an uncompressed point on the curve is refused by the signature key check. */
+    public function testInvalidP521PartsAreRefused(): void
+    {
+        [$sig] = self::signature();
+        $point = \substr($sig, 2592);
+        $p = Repo::unhex('01' . \str_repeat('ff', 65));
+        $bad = [
+            'zero coordinates' => "\x04" . \str_repeat("\x00", 132),
+            'y + 1 (off the curve)' => \substr($point, 0, 132) . \chr(\ord($point[132]) ^ 1),
+            'x = p' => "\x04" . $p . \substr($point, 67),
+            'compressed tag 0x02' => "\x02" . \substr($point, 1),
+            'compressed tag 0x03' => "\x03" . \substr($point, 1),
+            'hybrid tag' => \chr(0x06 | (\ord($point[132]) & 1)) . \substr($point, 1),
+            'tag 0x00' => "\x00" . \substr($point, 1),
+            'a P-384 point (97 bytes)' => \substr($point, 0, 97),
+        ];
+        foreach ($bad as $part) {
+            VectorsTest::assertErrorName('InvalidKey', static fn() => Pqc::checkSigPublicKey(\substr($sig, 0, 2592) . $part));
+            $this->addToAssertionCount(1);
+        }
+        Pqc::checkSigPublicKey($sig);
     }
 }

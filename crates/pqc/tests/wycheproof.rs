@@ -1,12 +1,12 @@
-//! Wycheproof ML-KEM-1024, ML-DSA-87, ECDSA P-384 and P-384 ECDH vectors
+//! Wycheproof ML-KEM-1024, ML-DSA-87, ECDSA P-521 and P-384 ECDH vectors
 //! (C2SP/wycheproof `testvectors_v1/`), including the negative cases.
 //!
 //! The pqc API exposes only the hybrids, so the ML-KEM and ML-DSA files run against the
-//! dependency crates' public APIs (`ml-kem` 0.3.7, `ml-dsa` 0.1.2), exactly the code pqc
+//! dependency crates' public APIs (`ml-kem` 0.3.7, `ml-dsa` 0.1.3), exactly the code pqc
 //! uses. The ML-KEM encapsulation-key cases are additionally run through `pqc::seal` with the
 //! ML-KEM key embedded in an MLKEM1024-P384 public key, where every invalid key must give
-//! `InvalidKey`. The ECDSA file runs through pqc's strict DER parser and the `p384` verifier
-//! via a composite signature (`ecdsa_secp384r1_sha384_strict_der`), and the ECDH file checks
+//! `InvalidKey`. The ECDSA file runs through pqc's strict DER parser and the `p521` verifier
+//! (`ecdsa_secp521r1_sha512_strict_der`), and the ECDH file checks
 //! the `p384` ECDH that hpke uses (the point-validation side is in `tests/checks.rs`).
 
 #[path = "support/common.rs"]
@@ -314,18 +314,18 @@ impl rand_core::TryRng for FixedRng {
 
 impl rand_core::TryCryptoRng for FixedRng {}
 
-/// ECDSA P-384 with SHA-384 through the ECDSA component of `pqc::verify` (strict DER, high S
+/// ECDSA P-521 with SHA-512 through the ECDSA component of `pqc::verify` (strict DER, high S
 /// accepted, `r` and `s` in `[1, n-1]`): the accepted set must equal the file's valid set
 /// exactly, so every BER, overflow, zero, out-of-range and modified signature is refused.
 #[test]
-fn ecdsa_secp384r1_sha384_strict_der() {
-    let file = read_json("vectors/third-party/wycheproof/ecdsa_secp384r1_sha384_test.json");
+fn ecdsa_secp521r1_sha512_strict_der() {
+    let file = read_json("vectors/third-party/wycheproof/ecdsa_secp521r1_sha512_test.json");
     let mut count = Count::new();
     for (g, t) in tests(&file) {
         let valid = is_valid(t);
         let pk = unhex(&g["publicKey"]["uncompressed"]);
         let accepted =
-            pqc::hazmat::ecdsa_p384_sha384_verify(&pk, &unhex(&t["msg"]), &unhex(&t["sig"]));
+            pqc::hazmat::ecdsa_p521_sha512_verify(&pk, &unhex(&t["msg"]), &unhex(&t["sig"]));
         match accepted {
             Ok(()) => assert!(valid, "{} accepted: {}", t["tcId"], t["comment"]),
             Err(e) => {
@@ -335,8 +335,8 @@ fn ecdsa_secp384r1_sha384_strict_der() {
         }
         count.add(valid);
     }
-    assert_eq!((count.valid, count.invalid), (194, 310));
-    count.check(&file, "ecdsa_secp384r1_sha384_test");
+    assert_eq!((count.valid, count.invalid), (232, 310));
+    count.check(&file, "ecdsa_secp521r1_sha512_test");
 }
 
 /// P-384 ECDH (`p384`, the arithmetic hpke uses) on the Wycheproof uncompressed-point file.

@@ -48,5 +48,6 @@ test('checks accept generated keys and refuse the other kind', () => {
   assert.throws(() => pqc.checkKemPublicKey(compressedTag), isErr('InvalidKey'));
   const sigZero = sig.slice();
   sigZero.fill(0, 2593);
+  // (the P-521 point is 2592 + 133 bytes: tag at 2592, then x and y)
   assert.throws(() => pqc.checkSigPublicKey(sigZero), isErr('InvalidKey'));
 });

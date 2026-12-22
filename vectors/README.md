@@ -4,8 +4,8 @@
 |---|---|---|
 | `pqc-v2.json` | Contract vectors for the bindings (Rust, WebAssembly/TypeScript, PHP), security level 5 | this repository: `cargo run -p pqc --example gen-vectors` |
 | `third-party/hpke-pq/` | HPKE-PQ draft-05 Appendix A.6: MLKEM1024-P384 / HKDF-SHA384 / AES-256-GCM, the ciphersuite of suite `0x0002` | IETF draft, see its README |
-| `third-party/rfc10073/` | Composite-signature vectors (RFC 10073), case `id-MLDSA87-ECDSA-P384-SHA512` | LAMPS WG, see its README |
-| `third-party/wycheproof/` | ML-KEM-1024, ML-DSA-87, ECDSA P-384/SHA-384 and P-384 ECDH point vectors, valid and invalid | C2SP/wycheproof, see its README |
+| `third-party/rfc10073/` | Composite-signature vectors (RFC 10073), case `id-MLDSA87-ECDSA-P521-SHA512` | LAMPS WG, see its README |
+| `third-party/wycheproof/` | ML-KEM-1024, ML-DSA-87, ECDSA P-521/SHA-512, P-384 ECDH and P-521 ECDH point vectors, valid and invalid | C2SP/wycheproof, see its README |
 
 `pqc-v1.json` (schema `pqc-vectors-v1`: the level-3 suites `0x0001`, `0x0003` and `0x0101`) was
 removed on 9 December 2026 together with those suites (FD D12). There is no legacy path: a binding
@@ -26,9 +26,9 @@ schedule and combiner in `crates/pqc/tests/support/hpke_oracle.rs`; `@noble/post
 0.8.0 `ml_kem1024_p384` and `@noble/curves` 2.5.0 P-384 in the JavaScript tests), and from the other
 bindings agreeing on every case.
 
-226 cases: `verify` 57, `open` 42, `kem_decapsulate_export` 31, `seal` 24, `check_kem_public_key`
+233 cases: `verify` 62, `open` 43, `kem_decapsulate_export` 31, `seal` 24, `check_kem_public_key`
 16, `kem_encapsulate_export` 16, `check_sig_public_key` 14, `sig_public_key` 12,
-`kem_public_key` 5, `key_id` 5, `sign` 4.
+`key_id` 6, `kem_public_key` 5, `sign` 4.
 
 ### Top level
 
@@ -37,8 +37,8 @@ bindings agreeing on every case.
   "schema": "pqc-vectors-v2",
   "description": "...",
   "generator": "cargo run -p pqc --example gen-vectors",
-  "suites": { "seal": "0x0002", "export": "0x0004", "sign": "0x0103" },
-  "retired_suites": [ "0x0001", "0x0003", "0x0101" ],
+  "suites": { "seal": "0x0002", "export": "0x0004", "sign": "0x0104" },
+  "retired_suites": [ "0x0001", "0x0003", "0x0101", "0x0103" ],
   "kem_keys":   [ { "id", "seed", "public_key", "key_id" } ],
   "sig_keys":   [ { "id", "private_key", "public_key", "key_id" } ],
   "signatures": [ { "id", "purpose", "message", "private_key", "public_key", "signature" } ],
@@ -93,7 +93,7 @@ in a vector. The bindings then differ, and no vector can show it: the Rust core 
 invariant of `hpke` 0.15.2's fixed draw; draft-irtf-cfrg-concrete-hybrid-kems-04 §3.1.1 raises an
 exception too), the PHP package draws 80 new bytes (at most four draws in all).
 
-**Signatures are hedged** (ML-DSA-87 with fresh randomness, ECDSA with RFC 6979 and 48 bytes of
+**Signatures are hedged** (ML-DSA-87 with fresh randomness, ECDSA with RFC 6979 and 66 bytes of
 fresh extra input), so `sign` has no success cases: the `verify` success cases and the
 `signatures` list hold signatures the Rust core made once. A binding checks its own signing by
 signing and verifying with its own key (or with a key from `sig_keys`). The PHP package does not
@@ -107,15 +107,15 @@ Checks run in this order, and the first failing check decides the error:
 |---|---|
 | `seal` | purpose → public key length (1665) → ML-KEM-1024 encapsulation-key check → P-384 part an uncompressed point on the curve (all `InvalidKey`) |
 | `open` | purpose → seed length (32) → input shorter than 2 (`Malformed`) → suite ≠ `0x0002` (`UnsupportedSuite`) → input shorter than 1683 (`Malformed`) → anything else, including a P-384 part of `enc` that is not an uncompressed curve point, `OpenFailed` |
-| `sign` | purpose → private key length (96) → private-key form (ECPrivateKey DER exactly as FD §4.2, scalar in [1, n − 1]) (both `InvalidKey`) |
-| `verify` | purpose → public key length (2689, `InvalidKey`) → input shorter than 2 (`Malformed`) → suite ≠ `0x0103` (`UnsupportedSuite`) → length outside 4637..=4733 (`Malformed`) → anything else, including a P-384 key that is not a curve point and an ECDSA signature that is not strict DER, `VerifyFailed` |
+| `sign` | purpose → private key length (114) → private-key form (ECPrivateKey DER exactly as FD §4.2, scalar in [1, n − 1]) (both `InvalidKey`) |
+| `verify` | purpose → public key length (2725, `InvalidKey`) → input shorter than 2 (`Malformed`) → suite ≠ `0x0104` (`UnsupportedSuite`) → length outside 4637..=4768 (`Malformed`) → anything else, including a P-521 key that is not a curve point and an ECDSA signature that is not strict DER, `VerifyFailed` |
 | `check_kem_public_key` | the same checks as `seal`'s public key (all `InvalidKey`) |
-| `check_sig_public_key` | length (2689) → P-384 part an uncompressed point on the curve (both `InvalidKey`) |
+| `check_sig_public_key` | length (2725) → P-521 part an uncompressed point on the curve (both `InvalidKey`) |
 | `kem_encapsulate_export` | purpose → length 16..=64 (`InvalidLength`) → public key as in `seal` (`InvalidKey`) |
 | `kem_decapsulate_export` | purpose → length 16..=64 (`InvalidLength`) → seed length (32, `InvalidKey`) → input shorter than 2 (`Malformed`) → suite ≠ `0x0004` (`UnsupportedSuite`) → length ≠ 1667 (`Malformed`) → P-384 part of `enc` not an uncompressed curve point (`OpenFailed`); a tampered ML-KEM part of `enc`, a different valid P-384 point, a wrong purpose or a wrong length gives a different secret (implicit rejection), never an error |
 | `kem_public_key` | seed length (32, `InvalidKey`) |
-| `sig_public_key` | private key length (96) → private-key form (both `InvalidKey`) |
-| `key_id` | length only (`InvalidKey`); accepts 1665 or 2689 bytes |
+| `sig_public_key` | private key length (114) → private-key form (both `InvalidKey`) |
+| `key_id` | length only (`InvalidKey`); accepts 1665 or 2725 bytes |
 
 A purpose is 1 to 255 bytes, each in `0x20..=0x7e`.
 
@@ -134,12 +134,14 @@ export    = 00 04 || enc (1665)                                   = 1667 bytes
 HPKE      = RFC 9180 base mode, single shot; kem 0x0051, kdf 0x0002, aead 0xffff
 context   = 00 04 || len(purpose) (1 byte) || purpose; secret = Export(context, L), 16 <= L <= 64
 
-signature = 01 03 || ML-DSA-87 (4627) || ECDSA DER Ecdsa-Sig-Value (8..104)
-M'        = "CompositeAlgorithmSignatures2025" || "COMPSIG-MLDSA87-ECDSA-P384-SHA512"
+signature = 01 04 || ML-DSA-87 (4627) || ECDSA DER Ecdsa-Sig-Value (8..139)
+M'        = "CompositeAlgorithmSignatures2025" || "COMPSIG-MLDSA87-ECDSA-P521-SHA512"
             || len(purpose) (1 byte) || purpose || SHA-512(message)
-ML-DSA-87 signs M' with FIPS 204 context "COMPSIG-MLDSA87-ECDSA-P384-SHA512" (pure ML-DSA, hedged)
-ECDSA     P-384 with SHA-384 over M'; strict DER; verify accepts high S, sign emits low S
-P-384     public points: 97 bytes, tag 04 only, x < p, y < p, on the curve
+ML-DSA-87 signs M' with FIPS 204 context "COMPSIG-MLDSA87-ECDSA-P521-SHA512" (pure ML-DSA, hedged)
+ECDSA     P-521 with SHA-512 over M' (ecdsa-with-SHA512, the 64-byte digest is the hash input,
+          never padded); strict DER (the SEQUENCE length is 0x81 LL above 127); verify accepts
+          high S, sign emits low S
+P-384     (KEM) and P-521 (signature) public points: 97 and 133 bytes, tag 04 only, x < p, y < p, on the curve
 ```
 
 ### Edge-case groups
@@ -148,8 +150,8 @@ P-384     public points: 97 bytes, tag 04 only, x < p, y < p, on the curve
 |---|---|
 | `seal/pk-p384-*`, `check_kem_public_key/pk-p384-*`, `kem_encapsulate_export/pk-p384-*` | the P-384 part of a seal key: tags `0x00`, `0x02` and `0x06` (hybrid, which OpenSSL would accept), `x = p`, `y = p`, zero coordinates, an off-curve point and an invalid-curve point are all `InvalidKey` |
 | `open/ct-p384-*`, `kem_decapsulate_export/ct-p384-*` | the same encodings as the P-384 part of `enc` are `OpenFailed`; a different valid point (`ct-p384-other-valid-point`) is `OpenFailed` in `open` (the AEAD fails) and a different secret in `kem_decapsulate_export` |
-| `check_sig_public_key/p384-*`, `verify/pk-p384-*` | the same encodings as the P-384 part of a signature key: `InvalidKey` in the check, `VerifyFailed` in `verify` (RFC 10073 §3.3 step 2) |
-| `verify/ecdsa-*` | the ECDSA rule: BER and malformed DER (long-form or indefinite length, trailing byte, wrong tag, non-minimal or negative integer, raw `r ‖ s`), `r` or `s` zero, equal to `n` or `s + n`, swapped `r`/`s`; `ecdsa-high-s` is accepted (as are the RFC's own high-S signatures, `rfc10073-with-context`); `ecdsa-empty-sequence` is shorter than the minimum length (`Malformed`) |
+| `check_sig_public_key/p521-*`, `verify/pk-p521-*` | the same encodings as the P-521 part of a signature key (including the point of another curve): `InvalidKey` in the check, `VerifyFailed` in `verify` (RFC 10073 §3.3 step 2) |
+| `verify/ecdsa-*` | the ECDSA rule: BER and malformed DER (two-byte long form, a missing `0x81` marker, indefinite length, a SEQUENCE length one too long or short, trailing byte, wrong tag, non-minimal or negative integer, raw `r ‖ s`), `r` of 67 bytes, `r` or `s` zero, equal to `n` or `s + n`, swapped `r`/`s`; `ecdsa-high-s` is accepted (the RFC's own P-521 example `rfc10073-with-context` is low S, its high-S twin `rfc10073-with-context-high-s` is accepted too); `ecdsa-empty-sequence` is shorter than the minimum length (`Malformed`) |
 | `verify/mldsa-*-ecdsa-*` | one valid and one invalid half, both orders: `VerifyFailed` |
-| `sig_public_key/private-ec-*`, `sign/private-ec-*` | the private-key form: version 0, wrong SEQUENCE tag, wrong OCTET STRING length, curve secp521r1, scalar zero and scalar `n` are `InvalidKey` |
+| `sig_public_key/private-ec-*`, `sign/private-ec-*` | the private-key form: version 0, wrong SEQUENCE tag, wrong OCTET STRING length, curve secp384r1, scalar zero and scalar `n` are `InvalidKey` |
 | `*/suite-*` | retired, reserved, other-operation and unknown suite ids are `UnsupportedSuite` |

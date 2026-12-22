@@ -7,8 +7,8 @@
 //   ss_PQ || ss_T || ct_T || ek_T || "MLKEM1024-P384").
 // * HPKE (RFC 9180 base mode, single shot): a key schedule written here from the RFC with
 //   noble HKDF-SHA384 and AES-256-GCM; the hybrid shared secret is the HPKE shared secret.
-// * Composite signature (RFC 10073 MLDSA87-ECDSA-P384-SHA512): M' built here from FD §4.2,
-//   noble ML-DSA-87 with the label as FIPS 204 context, noble ECDSA P-384 over SHA-384(M')
+// * Composite signature (RFC 10073 MLDSA87-ECDSA-P521-SHA512): M' built here from FD §4.2,
+//   noble ML-DSA-87 with the label as FIPS 204 context, noble ECDSA P-521 over SHA-512(M')
 //   with DER signatures and high S allowed (lowS: false), as the core verifies. noble's DER
 //   reader is not the core's strict parser: the `verify/ecdsa-*` strictness vectors where the
 //   two differ are pinned in NOBLE_DER_DIFFERS, not compared with the core's answer.
@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 import { before, describe, test } from 'node:test';
 import { ml_kem1024_p384 as hybrid } from '@noble/post-quantum/hybrid.js';
 import { ml_dsa87 } from '@noble/post-quantum/ml-dsa.js';
-import { p384 } from '@noble/curves/nist.js';
+import { p384, p521 } from '@noble/curves/nist.js';
 import { sha384, sha512 } from '@noble/hashes/sha2.js';
 import { expand, extract } from '@noble/hashes/hkdf.js';
 import { gcm } from '@noble/ciphers/aes.js';
@@ -67,15 +67,15 @@ function oracleOpen(seed: Uint8Array, purpose: Uint8Array, aad: Uint8Array, seal
 
 // ------------------------------------------------- composite signature oracle (RFC 10073)
 const PREFIX = ascii('CompositeAlgorithmSignatures2025');
-const LABEL = ascii('COMPSIG-MLDSA87-ECDSA-P384-SHA512');
+const LABEL = ascii('COMPSIG-MLDSA87-ECDSA-P521-SHA512');
 const ML_PK = 2592;
 const ML_SIG_END = 2 + 4627;
 const messageRepresentative = (purpose: Uint8Array, message: Uint8Array) =>
   concat(PREFIX, LABEL, new Uint8Array([purpose.length]), purpose, sha512(message));
 
 function oracleVerify(publicKey: Uint8Array, purpose: Uint8Array, message: Uint8Array, signature: Uint8Array): boolean {
-  if (publicKey.length !== 2689 || signature.length < 4637 || signature.length > 4733) return false;
-  if (signature[0] !== 0x01 || signature[1] !== 0x03) return false;
+  if (publicKey.length !== 2725 || signature.length < 4637 || signature.length > 4768) return false;
+  if (signature[0] !== 0x01 || signature[1] !== 0x04) return false;
   const mPrime = messageRepresentative(purpose, message);
   let mldsaOk = false;
   let ecOk = false;
@@ -89,29 +89,29 @@ function oracleVerify(publicKey: Uint8Array, purpose: Uint8Array, message: Uint8
     // The core accepts only the uncompressed SEC1 form (noble also takes 0x02/0x03).
     ecOk =
       ecKey[0] === 0x04 &&
-      p384.verify(signature.subarray(ML_SIG_END), mPrime, ecKey, { format: 'der', lowS: false });
+      p521.verify(signature.subarray(ML_SIG_END), mPrime, ecKey, { format: 'der', lowS: false, prehash: true });
   } catch {
     ecOk = false;
   }
   return mldsaOk && ecOk;
 }
 
-/** The P-384 scalar of a 96-byte private key: ML-DSA-87 seed (32) || ECPrivateKey DER (64). */
-const ecScalar = (privateKey: Uint8Array) => privateKey.subarray(32 + 7, 32 + 7 + 48);
+/** The P-521 scalar of a 114-byte private key: ML-DSA-87 seed (32) || ECPrivateKey DER (82). */
+const ecScalar = (privateKey: Uint8Array) => privateKey.subarray(32 + 7, 32 + 7 + 66);
 
 function oracleKeys(privateKey: Uint8Array) {
   const ml = ml_dsa87.keygen(privateKey.subarray(0, 32));
   const scalar = ecScalar(privateKey);
-  return { ml, scalar, publicKey: concat(ml.publicKey, p384.getPublicKey(scalar, false)) };
+  return { ml, scalar, publicKey: concat(ml.publicKey, p521.getPublicKey(scalar, false)) };
 }
 
 function oracleSign(privateKey: Uint8Array, purpose: Uint8Array, message: Uint8Array): Uint8Array {
   const { ml, scalar } = oracleKeys(privateKey);
   const mPrime = messageRepresentative(purpose, message);
   return concat(
-    new Uint8Array([0x01, 0x03]),
+    new Uint8Array([0x01, 0x04]),
     ml_dsa87.sign(mPrime, ml.secretKey, { context: LABEL }),
-    p384.sign(mPrime, scalar, { format: 'der', lowS: true }),
+    p521.sign(mPrime, scalar, { format: 'der', lowS: true, prehash: true }),
   );
 }
 
@@ -201,7 +201,7 @@ describe('cross-implementation: MLKEM1024-P384 and HPKE', () => {
  */
 const NOBLE_DER_DIFFERS: string[] = [];
 
-describe('cross-implementation: composite ML-DSA-87 + ECDSA P-384', () => {
+describe('cross-implementation: composite ML-DSA-87 + ECDSA P-521', () => {
   before(() => pqc.init());
 
   test('noble derives the same composite public key from a private key', () => {
@@ -262,7 +262,7 @@ describe('cross-implementation: composite ML-DSA-87 + ECDSA P-384', () => {
       const message = new Uint8Array(randomBytes(32));
       const signature = pqc.sign(privateKey, PURPOSE, message);
       const mPrime = messageRepresentative(PURPOSE, message);
-      assert.ok(p384.verify(signature.subarray(ML_SIG_END), mPrime, publicKey.subarray(ML_PK), { format: 'der', lowS: true }));
+      assert.ok(p521.verify(signature.subarray(ML_SIG_END), mPrime, publicKey.subarray(ML_PK), { format: 'der', lowS: true, prehash: true }));
     }
   });
 });

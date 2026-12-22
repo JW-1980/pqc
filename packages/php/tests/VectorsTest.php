@@ -131,11 +131,11 @@ final class VectorsTest extends TestCase
         foreach (\array_keys($counts) as $op) {
             self::assertContains($op, [...self::APPLICABLE, ...self::NOT_APPLICABLE], "unknown op $op");
         }
-        self::assertSame(226, \array_sum($counts));
-        self::assertSame(57, $counts['verify']);
-        self::assertSame(5, $counts['key_id']);
+        self::assertSame(233, \array_sum($counts));
+        self::assertSame(62, $counts['verify']);
+        self::assertSame(6, $counts['key_id']);
         self::assertSame(24, $counts['seal']);
-        self::assertSame(['0x0001', '0x0003', '0x0101'], $vectors['retired_suites']);
+        self::assertSame(['0x0001', '0x0003', '0x0101', '0x0103'], $vectors['retired_suites']);
     }
 
     /** @param array<string, mixed> $case */
@@ -227,15 +227,15 @@ final class VectorsTest extends TestCase
     }
 
     /**
-     * The strictness cases of the ECDSA half and the P-384 key (`verify/ecdsa-*`,
-     * `verify/pk-p384-*`): PHP's own DER parser plus OpenSSL give exactly the core's answer
+     * The strictness cases of the ECDSA half and the P-521 key (`verify/ecdsa-*`,
+     * `verify/pk-p521-*`): PHP's own DER parser plus OpenSSL give exactly the core's answer
      * (also checked case by case in testVerify; this test pins how many there are).
      */
-    public function testEcdsaAndP384StrictnessCasesArePresent(): void
+    public function testEcdsaAndP521StrictnessCasesArePresent(): void
     {
         $ids = \array_keys(\iterator_to_array(self::verifyCases()));
-        self::assertCount(16, \array_filter($ids, static fn($id) => \str_starts_with($id, 'verify/ecdsa-')));
-        self::assertCount(8, \array_filter($ids, static fn($id) => \str_starts_with($id, 'verify/pk-p384-')));
+        self::assertCount(19, \array_filter($ids, static fn($id) => \str_starts_with($id, 'verify/ecdsa-')));
+        self::assertCount(8, \array_filter($ids, static fn($id) => \str_starts_with($id, 'verify/pk-p521-')));
     }
 
     /** @param array<string, mixed> $signature */
