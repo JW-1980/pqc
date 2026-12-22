@@ -70,6 +70,50 @@ ASCII is rejected with `InvalidPurpose`. Inputs are never modified.
 Constants (`SEAL_SUITE_ID`, `SIG_SUITE_ID`, `EXPORT_SUITE_ID`, `RETIRED_SUITE_IDS`,
 `SEAL_PUBLIC_KEY_LENGTH`, `SEAL_OVERHEAD`, `SIG_SIGNATURE_MIN_LENGTH`, `SIG_SIGNATURE_MAX_LENGTH`, …) are exported and tested against `registry/suites.json`.
 
+## External signer: the P-521 half in a WebCrypto key
+
+For a composite key whose ECDSA P-521 half lives in a non-extractable WebCrypto key (RFC 10073 §3.2 allows
+separate keystores), the package signs the ML-DSA-87 half itself and lets the `CryptoKey` sign `M'`:
+
+```ts
+import * as pqc from '@jw-1980/pqc';
+await pqc.init();
+
+// Once per composite key: a fresh P-521 key (never reuse one, RFC 10073 §9.3) and the ML-DSA seed.
+const { privateKey: cryptoKey, point } = await pqc.generateWebCryptoSigningKey();
+const ml = pqc.sigMldsaGenerate();                       // { privateKey: seed (32), publicKey (2592) }
+const publicKey = pqc.sigPublicKeyFromParts(ml.publicKey, point);   // 2725 bytes, point checked
+
+// Every signature: prepare (no signature yet), let WebCrypto sign M', then finish.
+const prepared = pqc.signPrepare(publicKey, 'myapp/doc/v1', message);   // key, purpose, message fixed inside
+const signature = await pqc.signWithWebCryptoKey(prepared, ml.privateKey, cryptoKey);
+pqc.verify(publicKey, 'myapp/doc/v1', message, signature);
+```
+
+* `signPrepare` returns an opaque object whose only member is `messageRepresentative()` (`M'`). It holds
+  no ML-DSA signature and no digest, and a later change of your `message` array has no effect.
+* `signFinish(prepared, seed, rawSignature)` takes exactly 132 bytes `r || s` (what WebCrypto returns; DER
+  is not recognised), works once (a second call, also a concurrent one, throws `ExternalSignerError`
+  `AlreadyUsed`; the object is spent even if the call fails), and wipes its own copy of the seed in WebAssembly
+  memory (your `Uint8Array` is yours to wipe). In the core the order is: seed against the public key, then
+  the ECDSA signature, then ML-DSA, then the whole signature is verified, so no ML-DSA signature exists
+  before the ECDSA half is known good (`docs/security.md` rule 1, FD §4.2a).
+* `signWithWebCryptoKey` accepts a `CryptoKey` only if it is ECDSA P-521, `extractable === false` and its
+  usages are exactly `['sign']`; it calls `subtle.sign({ name: 'ECDSA', hash: 'SHA-512' }, key, M')` itself
+  (WebCrypto hashes by itself, so it receives `M'`, not a digest). A key of another curve, an extractable key
+  or a different usage list is `ExternalSignerError` `KeyNotAllowed`.
+* **No P-521, no fallback.** A runtime without ECDSA P-521 gives `ExternalSignerError` `P521Unsupported`
+  (`NoWebCrypto` without `crypto.subtle`). The package never switches to another curve or to a software key
+  on its own; the application decides.
+* **Storing the seed.** Keep the 32-byte ML-DSA seed encrypted under a non-extractable AES-256-GCM
+  `CryptoKey` (for example in IndexedDB) and decrypt it only for the call to `signFinish`.
+  **This does not protect against XSS or any other script running in the page**: such code can call the same
+  `CryptoKey` and the same functions. It protects against a copy of the stored data.
+* **A fresh P-521 key per composite key,** and one test signature under that key's own purpose before you
+  rely on it (the example above does this with `verify`). A P-521 key used for anything else breaks the
+  composite's binding (RFC 10073 §9.3).
+* Tests: `test/external-signer.test.ts` uses the real WebCrypto of Node.js 22.
+
 ## Errors
 
 Every failed operation throws a `PqcError` whose `name` and `code` are one of the core's

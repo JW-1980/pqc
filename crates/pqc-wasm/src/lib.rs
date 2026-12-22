@@ -3,7 +3,8 @@
 //!
 //! This crate is deliberately thin: every function calls exactly one public function of
 //! the core and converts bytes. It exports no deterministic or `hazmat` function (FD §3);
-//! key generation from a seed is exported as `kemPublicKey`/`sigPublicKey`, which is how a
+//! the external-signer functions (`sigMldsa*`, `signPrepare`, `signFinish`) never hand
+//! JavaScript an ML-DSA signature or a digest; key generation from a seed is exported as `kemPublicKey`/`sigPublicKey`, which is how a
 //! stored key is loaded.
 //!
 //! # Errors
@@ -168,4 +169,87 @@ pub fn kem_decapsulate_export(
     let secret =
         pqc::kem_decapsulate_export(&seed, purpose, encapsulation, length).map_err(to_js)?;
     Ok(to_array(&secret))
+}
+
+/// Generates the ML-DSA-87 half of a composite key for an external ECDSA signer. Returns
+/// `[seed (32), mldsaPublicKey (2592)]`.
+#[wasm_bindgen(js_name = sigMldsaGenerate)]
+pub fn sig_mldsa_generate() -> Result<Array, JsValue> {
+    let (seed, public_key) = pqc::sig_mldsa_generate().map_err(to_js)?;
+    // `seed` is a `pqc::Secret`, wiped when dropped at the end of this function.
+    Ok(Array::of2(
+        &to_array(seed.as_bytes()),
+        &to_array(&public_key),
+    ))
+}
+
+/// The 2592-byte ML-DSA-87 public key of a 32-byte seed.
+#[wasm_bindgen(js_name = sigMldsaPublicKey)]
+pub fn sig_mldsa_public_key(seed: Vec<u8>) -> Result<Vec<u8>, JsValue> {
+    let seed = Zeroizing::new(seed);
+    pqc::sig_mldsa_public_key(&seed).map_err(to_js)
+}
+
+/// Builds the 2725-byte composite public key from the ML-DSA-87 public key and the external
+/// key's 133-byte uncompressed P-521 point (checked: tag, coordinates, curve equation).
+#[wasm_bindgen(js_name = sigPublicKeyFromParts)]
+pub fn sig_public_key_from_parts(
+    mldsa_public: &[u8],
+    p521_point: &[u8],
+) -> Result<Vec<u8>, JsValue> {
+    pqc::sig_public_key_from_parts(mldsa_public, p521_point).map_err(to_js)
+}
+
+/// The state between `signPrepare` and `signFinish`. It lives in WebAssembly memory only:
+/// the public key, the purpose and the message are fixed inside it, and the only thing
+/// JavaScript can read is `M'`. There is no ML-DSA signature in it (the core makes none
+/// before the ECDSA half has been checked) and no digest accessor. One use.
+#[wasm_bindgen(js_name = PreparedSignature)]
+pub struct PreparedSignature {
+    inner: Option<pqc::PreparedSignature>,
+    m_prime: Vec<u8>,
+}
+
+#[wasm_bindgen(js_class = PreparedSignature)]
+impl PreparedSignature {
+    /// The message representative `M'` (RFC 10073 §3.2), a copy; the external signer signs
+    /// these bytes with SHA-512 (WebCrypto hashes itself).
+    #[wasm_bindgen(js_name = messageRepresentative)]
+    pub fn message_representative(&self) -> Vec<u8> {
+        self.m_prime.clone()
+    }
+}
+
+/// Step one of signing with an external ECDSA P-521 key: checks purpose and public key and
+/// returns the opaque prepared state. No signature of any kind is made.
+#[wasm_bindgen(js_name = signPrepare)]
+pub fn sign_prepare(
+    public_key: &[u8],
+    purpose: &[u8],
+    message: &[u8],
+) -> Result<PreparedSignature, JsValue> {
+    let inner = pqc::sign_prepare(public_key, purpose, message).map_err(to_js)?;
+    let m_prime = inner.message_representative().to_vec();
+    Ok(PreparedSignature {
+        inner: Some(inner),
+        m_prime,
+    })
+}
+
+/// Step two: `raw_signature` is exactly 132 bytes `r || s` (WebCrypto output; no DER is
+/// recognised). The prepared state is consumed; a second call throws. The ML-DSA seed is
+/// this call's own copy and is wiped when the call ends.
+#[wasm_bindgen(js_name = signFinish)]
+pub fn sign_finish(
+    prepared: &mut PreparedSignature,
+    seed: Vec<u8>,
+    raw_signature: &[u8],
+) -> Result<Vec<u8>, JsValue> {
+    let seed = Zeroizing::new(seed);
+    let inner = prepared.inner.take().ok_or_else(|| {
+        let error = js_sys::Error::new("the prepared signature was already used");
+        error.set_name("PreparedSignatureUsed");
+        JsValue::from(error)
+    })?;
+    pqc::sign_finish(inner, &seed, raw_signature, pqc::EcdsaSignatureFormat::Raw).map_err(to_js)
 }

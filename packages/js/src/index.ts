@@ -263,3 +263,252 @@ export function kemDecapsulateExport(
   const e = bytes(encapsulation, 'Malformed', 'encapsulation');
   return call(() => wasm.kemDecapsulateExport(s, p, e, n));
 }
+
+// ---------------------------------------------------------------------------------------
+// External ECDSA P-521 signer (FD §4.2a, RFC 10073 §3.2, §9.2.1, §9.3)
+
+/** Length of a raw ECDSA P-521 signature `r || s` (IEEE P1363, as WebCrypto returns it). */
+export const RAW_ECDSA_SIGNATURE_LENGTH = 132;
+
+/** Failures of the external-signer helpers that are not core errors. */
+export type ExternalSignerErrorCode =
+  | 'KeyNotAllowed'
+  | 'NoWebCrypto'
+  | 'P521Unsupported'
+  | 'AlreadyUsed'
+  | 'BadArgument';
+
+/**
+ * Thrown by {@link signWithWebCryptoKey}, {@link generateWebCryptoSigningKey} and
+ * {@link signFinish} for a misuse that is not a core error: a key that is not allowed, a
+ * runtime without WebCrypto or without ECDSA P-521 (this package never falls back to
+ * another curve or to a software key by itself: the application decides), a prepared
+ * signature used twice, or a wrong argument type.
+ */
+export class ExternalSignerError extends Error {
+  /** Which misuse it was. */
+  readonly code: ExternalSignerErrorCode;
+
+  constructor(code: ExternalSignerErrorCode, message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'ExternalSignerError';
+    this.code = code;
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+}
+
+const preparedState = new WeakMap<object, { inner: wasm.PreparedSignature | undefined; m: Uint8Array }>();
+
+/**
+ * The state between {@link signPrepare} and {@link signFinish}. It is opaque: the public key,
+ * purpose and message are fixed inside WebAssembly memory, and the only readable member is
+ * {@link PreparedSignature.messageRepresentative}. It holds no ML-DSA signature (none is made
+ * before the ECDSA half has been checked) and exposes no digest. It can be finished once.
+ */
+export class PreparedSignature {
+  /** @internal Use {@link signPrepare}. */
+  constructor(token: symbol, inner: wasm.PreparedSignature, m: Uint8Array) {
+    if (token !== internalToken) {
+      throw new ExternalSignerError('BadArgument', 'use signPrepare() to create a PreparedSignature');
+    }
+    preparedState.set(this, { inner, m });
+  }
+
+  /** `M'` (RFC 10073 §3.2), a fresh copy: the external signer signs these bytes with SHA-512. */
+  messageRepresentative(): Uint8Array {
+    const state = preparedState.get(this);
+    if (state === undefined) {
+      throw new ExternalSignerError('BadArgument', 'not a PreparedSignature');
+    }
+    return state.m.slice();
+  }
+
+  /** Shows no content. */
+  toString(): string {
+    return 'PreparedSignature';
+  }
+
+  /** Shows no content. */
+  toJSON(): string {
+    return 'PreparedSignature';
+  }
+}
+
+const internalToken = Symbol('PreparedSignature');
+
+/** Generates the ML-DSA-87 half of a composite key: a fresh 32-byte seed and its 2592-byte public key. */
+export function sigMldsaGenerate(): KeyPair {
+  return keyPair(call(() => wasm.sigMldsaGenerate()));
+}
+
+/** The 2592-byte ML-DSA-87 public key of a 32-byte seed. */
+export function sigMldsaPublicKey(seed: Uint8Array): Uint8Array {
+  const s = bytes(seed, 'InvalidKey', 'seed');
+  return call(() => wasm.sigMldsaPublicKey(s));
+}
+
+/**
+ * Builds the 2725-byte composite public key from the ML-DSA-87 public key (2592 bytes) and the
+ * external key's uncompressed P-521 point (133 bytes, tag `0x04`). The point is checked
+ * (tag, coordinates below p, curve equation); a failure is `InvalidKey`.
+ */
+export function sigPublicKeyFromParts(mldsaPublicKey: Uint8Array, p521Point: Uint8Array): Uint8Array {
+  const a = bytes(mldsaPublicKey, 'InvalidKey', 'mldsaPublicKey');
+  const b = bytes(p521Point, 'InvalidKey', 'p521Point');
+  return call(() => wasm.sigPublicKeyFromParts(a, b));
+}
+
+/**
+ * Step one of signing with an external ECDSA P-521 key: checks `purpose` and the composite
+ * `publicKey`, copies the message into WebAssembly memory (a later change of `message` has
+ * no effect) and returns the opaque {@link PreparedSignature}. No signature is made.
+ */
+export function signPrepare(publicKey: Uint8Array, purpose: Purpose, message: Uint8Array): PreparedSignature {
+  const p = purposeBytes(purpose);
+  const k = bytes(publicKey, 'InvalidKey', 'publicKey');
+  const m = bytes(message, 'Malformed', 'message');
+  const inner = call(() => wasm.signPrepare(k, p, m));
+  return new PreparedSignature(internalToken, inner, inner.messageRepresentative());
+}
+
+function takePrepared(prepared: unknown): wasm.PreparedSignature {
+  const state = typeof prepared === 'object' && prepared !== null ? preparedState.get(prepared) : undefined;
+  if (state === undefined) {
+    throw new ExternalSignerError('BadArgument', 'prepared must come from signPrepare()');
+  }
+  const inner = state.inner;
+  if (inner === undefined) {
+    throw new ExternalSignerError('AlreadyUsed', 'the prepared signature was already used');
+  }
+  state.inner = undefined;
+  return inner;
+}
+
+function finishWith(inner: wasm.PreparedSignature, seed: Uint8Array, raw: Uint8Array): Uint8Array {
+  try {
+    return call(() => wasm.signFinish(inner, seed, raw));
+  } finally {
+    inner.free();
+  }
+}
+
+/**
+ * Step two: combines the ECDSA signature of the external key over `M'` with the ML-DSA-87
+ * half made here from `seed`. In this order the core checks that the seed belongs to the
+ * ML-DSA half of the public key given to {@link signPrepare} (`InvalidKey`), parses the ECDSA
+ * signature and verifies it (`Malformed`, `VerifyFailed`), signs with ML-DSA only then, and
+ * verifies the whole. `rawSignature` must be exactly 132 bytes `r || s` (what WebCrypto
+ * returns); DER is not recognised. One use: the prepared signature is spent by the call,
+ * also when it fails. The seed is copied into WebAssembly memory and that copy is wiped;
+ * the caller's own array is the caller's to wipe.
+ */
+export function signFinish(prepared: PreparedSignature, seed: Uint8Array, rawSignature: Uint8Array): Uint8Array {
+  const s = bytes(seed, 'InvalidKey', 'seed');
+  const r = bytes(rawSignature, 'Malformed', 'rawSignature');
+  if (r.length !== RAW_ECDSA_SIGNATURE_LENGTH) {
+    throw new PqcError('Malformed', `rawSignature must be exactly ${RAW_ECDSA_SIGNATURE_LENGTH} bytes (r || s)`);
+  }
+  return finishWith(takePrepared(prepared), s, r);
+}
+
+/** The signing parameters of the only key WebCrypto may sign the composite's `M'` with. */
+const WEBCRYPTO_ALGORITHM = { name: 'ECDSA', hash: 'SHA-512' } as const;
+
+function defaultSubtle(): SubtleCrypto {
+  const subtle = (globalThis as { crypto?: { subtle?: SubtleCrypto } }).crypto?.subtle;
+  if (subtle === undefined) {
+    throw new ExternalSignerError('NoWebCrypto', 'WebCrypto (crypto.subtle) is not available in this runtime');
+  }
+  return subtle;
+}
+
+function checkSigningKey(key: unknown): CryptoKey {
+  const k = key as Partial<CryptoKey> | null;
+  const curve = (k?.algorithm as Partial<EcKeyAlgorithm> | undefined)?.namedCurve;
+  if (
+    typeof k !== 'object' ||
+    k === null ||
+    k.type !== 'private' ||
+    k.algorithm?.name !== 'ECDSA' ||
+    curve !== 'P-521' ||
+    k.extractable !== false ||
+    !Array.isArray(k.usages) ||
+    k.usages.length !== 1 ||
+    k.usages[0] !== 'sign'
+  ) {
+    throw new ExternalSignerError(
+      'KeyNotAllowed',
+      'the key must be a private ECDSA P-521 CryptoKey that is not extractable and has only the "sign" usage',
+    );
+  }
+  return key as CryptoKey;
+}
+
+/**
+ * Generates a P-521 signing key in WebCrypto for one composite key: a private `CryptoKey`
+ * (not extractable, usage `sign` only) and its 133-byte uncompressed point. Use a fresh key
+ * for every composite key and make a test signature under that key's own purpose before
+ * relying on it (FD §4.2a). If the runtime has no ECDSA P-521 this throws
+ * `ExternalSignerError('P521Unsupported')`; nothing falls back to another curve.
+ */
+export async function generateWebCryptoSigningKey(
+  subtle: SubtleCrypto = defaultSubtle(),
+): Promise<{ privateKey: CryptoKey; point: Uint8Array }> {
+  let pair: CryptoKeyPair;
+  try {
+    pair = await subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-521' }, false, ['sign', 'verify']);
+  } catch (error) {
+    if (error instanceof Error && (error.name === 'NotSupportedError' || error.name === 'SyntaxError')) {
+      throw new ExternalSignerError('P521Unsupported', 'this runtime does not support ECDSA P-521 in WebCrypto', {
+        cause: error,
+      });
+    }
+    throw error;
+  }
+  const point = new Uint8Array(await subtle.exportKey('raw', pair.publicKey));
+  return { privateKey: checkSigningKey(pair.privateKey), point };
+}
+
+/**
+ * Finishes a signature with a WebCrypto key. The key is accepted only if it is a private
+ * ECDSA P-521 `CryptoKey` that is not extractable and whose usages are exactly `['sign']`
+ * (else `ExternalSignerError('KeyNotAllowed')`). This function itself calls
+ * `subtle.sign({ name: 'ECDSA', hash: 'SHA-512' }, key, M')`: WebCrypto hashes by itself, so
+ * it receives `M'` and not a digest. `prepared` is claimed before the first `await`, so a
+ * second finish of the same value, also a concurrent one, throws `AlreadyUsed`; it is spent
+ * even if the signer fails. A runtime that rejects the key's algorithm gives
+ * `ExternalSignerError('P521Unsupported')`: there is no fallback, the application decides.
+ */
+export async function signWithWebCryptoKey(
+  prepared: PreparedSignature,
+  seed: Uint8Array,
+  key: CryptoKey,
+  subtle?: SubtleCrypto,
+): Promise<Uint8Array> {
+  const s = bytes(seed, 'InvalidKey', 'seed');
+  const checked = checkSigningKey(key);
+  const webCrypto = subtle ?? defaultSubtle();
+  const state = typeof prepared === 'object' && prepared !== null ? preparedState.get(prepared) : undefined;
+  if (state === undefined) {
+    throw new ExternalSignerError('BadArgument', 'prepared must come from signPrepare()');
+  }
+  const mPrime = state.m.slice();
+  const inner = takePrepared(prepared);
+  let raw: Uint8Array;
+  try {
+    raw = new Uint8Array(await webCrypto.sign(WEBCRYPTO_ALGORITHM, checked, mPrime));
+  } catch (error) {
+    inner.free();
+    if (error instanceof Error && error.name === 'NotSupportedError') {
+      throw new ExternalSignerError('P521Unsupported', 'this runtime cannot sign with ECDSA P-521 / SHA-512', {
+        cause: error,
+      });
+    }
+    throw error;
+  }
+  if (raw.length !== RAW_ECDSA_SIGNATURE_LENGTH) {
+    inner.free();
+    throw new PqcError('Malformed', `the signer returned ${raw.length} bytes, expected ${RAW_ECDSA_SIGNATURE_LENGTH} (r || s)`);
+  }
+  return finishWith(inner, s, raw);
+}
