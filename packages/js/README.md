@@ -8,8 +8,8 @@ Rust core and the PHP package (`docs/functional-design.md`):
 
 * **seal / open** (suite `0x0002`): HPKE base mode, single shot, MLKEM1024-P384
   (ML-KEM-1024 + NIST P-384, HPKE KEM `0x0051`) / HKDF-SHA384 / AES-256-GCM;
-* **sign / verify** (suite `0x0103`): composite ML-DSA-87 + ECDSA P-384 with SHA-512 pre-hash,
-  RFC 10073 `MLDSA87-ECDSA-P384-SHA512`, hedged ML-DSA signing, RFC 6979 ECDSA with fresh
+* **sign / verify** (suite `0x0104`): composite ML-DSA-87 + ECDSA P-521 with SHA-512 pre-hash,
+  RFC 10073 `id-MLDSA87-ECDSA-P521-SHA512`, hedged ML-DSA signing, RFC 6979 ECDSA with fresh
   additional input.
 
 Security level 5 (FD decision D12). The level-3 suites `0x0001`, `0x0003` and `0x0101` are
@@ -32,7 +32,7 @@ const sealed = seal(recipient.publicKey, purpose, aad, new TextEncoder().encode(
 const plaintext = open(recipient.privateKey, purpose, aad, sealed);
 
 // Sign and verify.
-const signer = sigGenerate(); // { privateKey: 96 bytes, publicKey: 2689 bytes }
+const signer = sigGenerate(); // { privateKey: 114 bytes, publicKey: 2725 bytes }
 const signature = sign(signer.privateKey, purpose, new TextEncoder().encode('manifest'));
 verify(signer.publicKey, purpose, new TextEncoder().encode('manifest'), signature); // throws if invalid
 
@@ -55,11 +55,11 @@ try {
 | `kemPublicKey(seed)` | public key (1665) |
 | `seal(publicKey, purpose, aad, plaintext)` | `00 02 ‖ enc (1665) ‖ ciphertext (plaintext + 16)` |
 | `open(seed, purpose, aad, sealed)` | plaintext |
-| `sigGenerate()` | `{ privateKey (96), publicKey (2689) }` |
-| `sigPublicKey(privateKey)` | public key (2689) |
-| `sign(privateKey, purpose, message)` | signature (4637–4733: `01 03 ‖ ML-DSA-87 (4627) ‖ ECDSA DER (8–104)`) |
+| `sigGenerate()` | `{ privateKey (114), publicKey (2725) }` |
+| `sigPublicKey(privateKey)` | public key (2725) |
+| `sign(privateKey, purpose, message)` | signature (4637–4768: `01 04 ‖ ML-DSA-87 (4627) ‖ ECDSA DER (8–139)`) |
 | `verify(publicKey, purpose, message, signature)` | `void`; throws `PqcError` unless both halves verify |
-| `keyId(publicKey)` | SHA-256 of a 1665- or 2689-byte public key (32) |
+| `keyId(publicKey)` | SHA-256 of a 1665- or 2725-byte public key (32) |
 
 No deterministic seal or signing function is exported (FD §3).
 
@@ -158,7 +158,7 @@ builds with `cargo --locked`, and prints the size and SHA-256 of the resulting `
   and `@noble/ciphers` (devDependencies, test-only): draft-ietf-hpke-pq-05 Appendix A.6
   through noble's `ml_kem1024_p384` and an independent RFC 9180 key schedule, MLKEM1024-P384
   public keys, byte-exact reproduction of the vector seal outputs, seal/open in both directions,
-  and composite ML-DSA-87 + ECDSA P-384 signatures verified independently (and made
+  and composite ML-DSA-87 + ECDSA P-521 signatures verified independently (and made
   independently and verified by the core);
 * negative tests at the JavaScript boundary (wrong types and lengths, every bit flip in a
   sealed message, truncations, unknown suites, half-valid signatures);
@@ -168,7 +168,7 @@ builds with `cargo --locked`, and prints the size and SHA-256 of the resulting `
 
 * `checkKemPublicKey(pk)` / `checkSigPublicKey(pk)` throw `InvalidKey` for a key `seal` or a
   strict verifier would refuse. Seal keys are `ML-KEM-1024 ek (1568) || P-384 point (97)`,
-  signature keys `ML-DSA-87 pk (2592) || P-384 point (97)`; P-384 points only uncompressed
+  signature keys `ML-DSA-87 pk (2592) || P-521 point (133)`; points only uncompressed
   (`04 || x || y`) and on the curve.
 * `kemEncapsulateExport(pk, purpose, length)` returns `{ encapsulation, secret }` (suite
   `0x0004`, HPKE exporter, `length` 16 to 64, encapsulation 1667 bytes); `kemDecapsulateExport(seed, purpose,

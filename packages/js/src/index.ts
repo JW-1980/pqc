@@ -1,8 +1,8 @@
 /**
  * `@jw-1980/pqc`: hybrid post-quantum seal/open (HPKE MLKEM1024-P384 / HKDF-SHA384 /
- * AES-256-GCM, suite `0x0002`) and sign/verify (RFC 10073 ML-DSA-87 + ECDSA P-384, suite
- * `0x0103`), security level 5 (decision D12). The former level-3 suite ids `0x0001`,
- * `0x0003` and `0x0101` are retired and refused with `UnsupportedSuite`.
+ * AES-256-GCM, suite `0x0002`) and sign/verify (RFC 10073 ML-DSA-87 + ECDSA P-521, suite
+ * `0x0104`), security level 5 (decision D12). The suite ids `0x0001`, `0x0003`, `0x0101`
+ * and `0x0103` (ML-DSA-87 + ECDSA P-384) are retired and refused with `UnsupportedSuite`.
  *
  * Every operation runs in the WebAssembly build of the Rust core (`crates/pqc-wasm`);
  * this module only checks argument types, converts the purpose and maps errors to
@@ -18,9 +18,9 @@ export { PqcError, PQC_ERROR_NAMES, isPqcErrorName, type PqcErrorName } from './
 
 /** A key pair: the private key (a seed) and the raw public key. */
 export interface KeyPair {
-  /** Private key: a 32-byte seed for seal keys, 96 bytes (ML-DSA-87 seed 32 || ECPrivateKey DER 64) for signing keys. Keep secret. */
+  /** Private key: a 32-byte seed for seal keys, 114 bytes (ML-DSA-87 seed 32 || ECPrivateKey DER 82) for signing keys. Keep secret. */
   readonly privateKey: Uint8Array;
-  /** Raw public key: 1665 bytes for seal keys, 2689 bytes for signing keys. */
+  /** Raw public key: 1665 bytes for seal keys, 2725 bytes for signing keys. */
   readonly publicKey: Uint8Array;
 }
 
@@ -160,19 +160,19 @@ export function open(seed: Uint8Array, purpose: Purpose, aad: Uint8Array, sealed
   return call(() => wasm.open(s, p, a, c));
 }
 
-/** Generates a signing key pair: a fresh 96-byte private key and its 2689-byte public key. */
+/** Generates a signing key pair: a fresh 114-byte private key and its 2725-byte public key. */
 export function sigGenerate(): KeyPair {
   return keyPair(call(() => wasm.sigGenerate()));
 }
 
-/** Derives the 2689-byte signature public key from a 96-byte private key. */
+/** Derives the 2725-byte signature public key from a 114-byte private key. */
 export function sigPublicKey(privateKey: Uint8Array): Uint8Array {
   const k = bytes(privateKey, 'InvalidKey', 'privateKey');
   return call(() => wasm.sigPublicKey(k));
 }
 
-/** Signs `message` for `purpose` (hedged ML-DSA-87 + ECDSA P-384, FD §4.2). Output: 4637 to
- * 4733 bytes (the DER ECDSA signature varies in length). */
+/** Signs `message` for `purpose` (hedged ML-DSA-87 + ECDSA P-521, FD §4.2). Output: 4637 to
+ * 4768 bytes (the DER ECDSA signature varies in length). */
 export function sign(privateKey: Uint8Array, purpose: Purpose, message: Uint8Array): Uint8Array {
   const p = purposeBytes(purpose);
   const k = bytes(privateKey, 'InvalidKey', 'privateKey');
@@ -193,7 +193,7 @@ export function verify(publicKey: Uint8Array, purpose: Purpose, message: Uint8Ar
   call(() => wasm.verify(k, p, m, s));
 }
 
-/** Key id: SHA-256 of a 1665- or 2689-byte public key (FD §4.3); other lengths are `InvalidKey`. */
+/** Key id: SHA-256 of a 1665- or 2725-byte public key (FD §4.3); other lengths are `InvalidKey`. */
 export function keyId(publicKey: Uint8Array): Uint8Array {
   const k = bytes(publicKey, 'InvalidKey', 'publicKey');
   return call(() => wasm.keyId(k));
@@ -210,7 +210,7 @@ export function checkKemPublicKey(publicKey: Uint8Array): void {
 }
 
 /**
- * Checks a 2689-byte signature public key without using it: length, and a P-384 part that
+ * Checks a 2725-byte signature public key without using it: length, and a P-521 part that
  * is an uncompressed (`0x04`) point on the curve. Throws `InvalidKey` if it fails.
  */
 export function checkSigPublicKey(publicKey: Uint8Array): void {

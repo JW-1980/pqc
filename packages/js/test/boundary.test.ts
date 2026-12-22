@@ -109,17 +109,17 @@ describe('JS boundary', () => {
       expectError(() => pqc.kemPublicKey(new Uint8Array(n)), 'InvalidKey', `kem seed ${n}`);
       expectError(() => pqc.open(new Uint8Array(n), P, aad, sealed), 'InvalidKey', `open seed ${n}`);
     }
-    for (const n of [0, 32, 64, 95, 97, 128]) {
+    for (const n of [0, 32, 64, 96, 113, 115, 128]) {
       expectError(() => pqc.sigPublicKey(new Uint8Array(n)), 'InvalidKey', `sig private ${n}`);
       expectError(() => pqc.sign(new Uint8Array(n), P, message), 'InvalidKey', `sign private ${n}`);
     }
-    for (const n of [0, 32, 1216, 1664, 1666, 2689]) {
+    for (const n of [0, 32, 1216, 1664, 1666, 2689, 2725]) {
       expectError(() => pqc.seal(new Uint8Array(n), P, aad, plaintext), 'InvalidKey', `seal pk ${n}`);
     }
-    for (const n of [0, 1665, 1984, 2688, 2690]) {
+    for (const n of [0, 1665, 1984, 2689, 2724, 2726]) {
       expectError(() => pqc.verify(new Uint8Array(n), P, message, signature), 'InvalidKey', `verify pk ${n}`);
     }
-    for (const n of [0, 31, 33, 1216, 1664, 1666, 1984, 2688, 2690]) {
+    for (const n of [0, 31, 33, 1216, 1664, 1666, 1984, 2688, 2724, 2726]) {
       expectError(() => pqc.keyId(new Uint8Array(n)), 'InvalidKey', `keyId ${n}`);
     }
   });
@@ -172,7 +172,7 @@ describe('JS boundary', () => {
       expectError(() => pqc.open(kem.privateKey, P, aad, sealed.subarray(0, n)), name, `truncated to ${n}`);
     }
     expectError(() => pqc.open(kem.privateKey, P, aad, concat(sealed, new Uint8Array(1))), 'OpenFailed', 'appended');
-    for (const id of [0x0000, 0x0001, 0x0003, 0x0004, 0x0100, 0x0101, 0x0102, 0x0103, 0xffff]) {
+    for (const id of [0x0000, 0x0001, 0x0003, 0x0004, 0x0100, 0x0101, 0x0102, 0x0103, 0x0104, 0xffff]) {
       const changed = sealed.slice();
       changed[0] = id >> 8;
       changed[1] = id & 0xff;
@@ -204,8 +204,8 @@ describe('JS boundary', () => {
     for (let i = 2; i < signature.length; i += i < ML_END ? 7 : 1) {
       expectError(() => pqc.verify(sig.publicKey, P, message, flipBit(signature, i, i % 8)), 'VerifyFailed', `flip ${i}`);
     }
-    // Public key: ML-DSA part, the P-384 tag byte and the P-384 point.
-    for (const i of [0, 1000, 2591, 2592, 2600, 2688]) {
+    // Public key: ML-DSA part, the P-521 tag byte and the P-521 point.
+    for (const i of [0, 1000, 2591, 2592, 2600, 2724]) {
       expectError(() => pqc.verify(flipBit(sig.publicKey, i), P, message, signature), 'VerifyFailed', `pk flip ${i}`);
     }
   });
@@ -230,6 +230,7 @@ describe('JS boundary', () => {
     expectError(() => pqc.verify(sig.publicKey, P, message, concat(signature, new Uint8Array(pqc.SIG_SIGNATURE_MAX_LENGTH))), 'Malformed', 'far too long');
     expectError(() => pqc.verify(sig.publicKey, P, message, concat(new Uint8Array([0, 2]), signature.subarray(2))), 'UnsupportedSuite', 'seal suite');
     expectError(() => pqc.verify(sig.publicKey, P, message, concat(new Uint8Array([1, 1]), signature.subarray(2))), 'UnsupportedSuite', 'retired 0x0101');
+    expectError(() => pqc.verify(sig.publicKey, P, message, concat(new Uint8Array([1, 3]), signature.subarray(2))), 'UnsupportedSuite', 'retired 0x0103');
   });
 
   test('a seal ciphertext is not a signature and vice versa', () => {

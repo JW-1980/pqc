@@ -11,9 +11,9 @@ test('every operation before init() throws a plain Error, not a PqcError or a tr
     () => pqc.seal(new Uint8Array(1665), 'a/b/v1', new Uint8Array(), new Uint8Array()),
     () => pqc.open(new Uint8Array(32), 'a/b/v1', new Uint8Array(), new Uint8Array(1683)),
     () => pqc.sigGenerate(),
-    () => pqc.sigPublicKey(new Uint8Array(96)),
-    () => pqc.sign(new Uint8Array(96), 'a/b/v1', new Uint8Array()),
-    () => pqc.verify(new Uint8Array(2689), 'a/b/v1', new Uint8Array(), new Uint8Array(4733)),
+    () => pqc.sigPublicKey(new Uint8Array(114)),
+    () => pqc.sign(new Uint8Array(114), 'a/b/v1', new Uint8Array()),
+    () => pqc.verify(new Uint8Array(2725), 'a/b/v1', new Uint8Array(), new Uint8Array(4768)),
     () => pqc.keyId(new Uint8Array(1665)),
   ];
   for (const call of calls) {

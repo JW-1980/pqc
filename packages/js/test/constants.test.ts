@@ -58,8 +58,8 @@ test('export suite 0x0004 constants', () => {
   assert.equal(s.sizes.secret_max, pqc.EXPORT_MAX_LENGTH);
 });
 
-test('signature suite 0x0103 constants', () => {
-  const s = suite('0x0103');
+test('signature suite 0x0104 constants', () => {
+  const s = suite('0x0104');
   assert.equal(s.sizes.private_key, pqc.SIG_PRIVATE_KEY_LENGTH);
   assert.equal(s.sizes.public_key, pqc.SIG_PUBLIC_KEY_LENGTH);
   assert.equal(s.sizes.signature_min, pqc.SIG_SIGNATURE_MIN_LENGTH);
