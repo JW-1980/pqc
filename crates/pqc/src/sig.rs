@@ -153,8 +153,9 @@ pub fn sign(private: &[u8], purpose: &[u8], message: &[u8]) -> Result<Vec<u8>, E
 // binding of the composite label, the purpose and the other half. `docs/security.md` has the
 // rule for callers.
 //
-// Order of the two steps (RFC 10073 §3.2 step 5: the ML-DSA half is made only after the
-// inputs are known good; §9.2.1: a ML-DSA signature over M' that leaves the process alone is a
+// Order of the two steps. The order is this library's own, stricter choice inside RFC 10073
+// §3.2, not something the RFC prescribes (step 4 makes the two halves independent, step 5 only
+// reports an error); the reason is (§9.2.1): a ML-DSA signature over M' that leaves the process alone is a
 // valid ML-DSA signature of an attacker-chosen message that carries no ECDSA half, i.e. the
 // stripped half the composite exists to prevent): `sign_prepare` returns only `M'` and its
 // hash and makes no signature at all. `sign_finish` checks the seed against the public key,
@@ -262,6 +263,19 @@ pub fn sign_finish(
     ecdsa_signature: &[u8],
     format: EcdsaSignatureFormat,
 ) -> Result<Vec<u8>, Error> {
+    sign_finish_with(prepared, mldsa_seed, ecdsa_signature, format, os_random)
+}
+
+/// [`sign_finish`] with an injectable randomness source for the ML-DSA step (tests only; the
+/// public function always passes the operating system). `random` is called exactly once, and
+/// only after the seed and the ECDSA half have been checked.
+fn sign_finish_with(
+    prepared: PreparedSignature,
+    mldsa_seed: &[u8],
+    ecdsa_signature: &[u8],
+    format: EcdsaSignatureFormat,
+    random: impl FnOnce(&mut [u8]) -> Result<(), Error>,
+) -> Result<Vec<u8>, Error> {
     let ml = mldsa_signing_key(mldsa_seed)?;
     let (ml_pk, ec_pk) = prepared.public_key.split_at(MLDSA87_PUBLIC_KEY_LEN);
     if ml.verifying_key().encode().as_slice() != ml_pk {
@@ -276,7 +290,7 @@ pub fn sign_finish(
     ecdsa_verify(ec_pk, &prepared.m_prime, &der)?;
 
     let mut rnd = Zeroizing::new([0u8; 32]);
-    os_random(rnd.as_mut())?;
+    random(rnd.as_mut())?;
     let mut rng = FixedRng::new(rnd.as_ref());
     let ml_sig = ml
         .sign_randomized(&prepared.m_prime, COMPOSITE_LABEL, &mut rng)
@@ -636,6 +650,136 @@ mod tests {
         assert_eq!(&key[32 + 7..32 + 73], &scalar);
         assert_ne!(&key[32 + 7..32 + 39], &key[..32]);
         assert_eq!(sig_public_key(key).unwrap(), public);
+    }
+
+    /// R1: the ML-DSA step draws its randomness (hedging) and runs only after the seed and the
+    /// ECDSA half are known good.
+    #[test]
+    fn finish_hedges_and_draws_randomness_only_after_the_ecdsa_check() {
+        use p521::ecdsa::signature::hazmat::PrehashSigner as _;
+        let mut scalar = [0x42u8; P521_SCALAR_LEN];
+        scalar[0] = 0;
+        let ec = p521::ecdsa::SigningKey::from_bytes(&scalar.into()).unwrap();
+        let seed = [7u8; MLDSA_SEED_LEN];
+        let public = sig_public_key_from_parts(
+            &sig_mldsa_public_key(&seed).unwrap(),
+            ec.verifying_key().to_sec1_point(false).as_bytes(),
+        )
+        .unwrap();
+        let prep = || sign_prepare(&public, b"pqc/hedge/v1", b"message").unwrap();
+        let good: p521::ecdsa::Signature = ec.sign_prehash(prep().prehash()).unwrap();
+        let wrong: p521::ecdsa::Signature = ec.sign_prehash(&[1u8; 64]).unwrap();
+        let raw = |sig: &p521::ecdsa::Signature| sig.to_bytes().to_vec();
+        let ml_half = |out: &[u8]| out[SUITE_ID_LEN..SUITE_ID_LEN + MLDSA87_SIGNATURE_LEN].to_vec();
+
+        // Twice with the same ECDSA half: the ML-DSA halves differ (fresh randomness each time),
+        // the ECDSA halves are equal, and both verify.
+        let a = sign_finish(prep(), &seed, &raw(&good), EcdsaSignatureFormat::Raw).unwrap();
+        let b = sign_finish(prep(), &seed, &raw(&good), EcdsaSignatureFormat::Raw).unwrap();
+        assert_ne!(ml_half(&a), ml_half(&b), "ML-DSA is hedged");
+        assert_eq!(
+            a[SUITE_ID_LEN + MLDSA87_SIGNATURE_LEN..],
+            b[SUITE_ID_LEN + MLDSA87_SIGNATURE_LEN..]
+        );
+        assert_eq!(verify(&public, b"pqc/hedge/v1", b"message", &a), Ok(()));
+        assert_eq!(verify(&public, b"pqc/hedge/v1", b"message", &b), Ok(()));
+
+        // The injected source is drawn once, 32 bytes, for a good ECDSA half ...
+        let mut draws = Vec::new();
+        let out = sign_finish_with(
+            prep(),
+            &seed,
+            &raw(&good),
+            EcdsaSignatureFormat::Raw,
+            |buf| {
+                draws.push(buf.len());
+                buf.fill(0x5a);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(draws, [32]);
+        assert_eq!(verify(&public, b"pqc/hedge/v1", b"message", &out), Ok(()));
+        // ... and never for a wrong ECDSA half, a malformed one or a wrong seed.
+        let never = |_: &mut [u8]| -> Result<(), Error> { panic!("ML-DSA step reached") };
+        assert_eq!(
+            sign_finish_with(
+                prep(),
+                &seed,
+                &raw(&wrong),
+                EcdsaSignatureFormat::Raw,
+                never
+            ),
+            Err(Error::VerifyFailed)
+        );
+        assert_eq!(
+            sign_finish_with(prep(), &seed, &[0u8; 131], EcdsaSignatureFormat::Raw, never),
+            Err(Error::Malformed)
+        );
+        assert_eq!(
+            sign_finish_with(
+                prep(),
+                &[9u8; 32],
+                &raw(&good),
+                EcdsaSignatureFormat::Raw,
+                never
+            ),
+            Err(Error::InvalidKey)
+        );
+        // A failing source is reported, not replaced.
+        assert_eq!(
+            sign_finish_with(
+                prep(),
+                &seed,
+                &raw(&good),
+                EcdsaSignatureFormat::Raw,
+                |_| { Err(Error::RandomnessUnavailable) }
+            ),
+            Err(Error::RandomnessUnavailable)
+        );
+    }
+
+    /// R4a: r or s with two leading zero bytes (66-byte `r || s`, so the first byte is zero half
+    /// of the time and the second one in 1 of 256) is accepted, and the DER written for it is the
+    /// minimal one.
+    #[test]
+    fn two_leading_zero_bytes_in_r_or_s_survive_the_raw_format() {
+        use p521::ecdsa::signature::hazmat::PrehashSigner as _;
+        let mut scalar = [0x42u8; P521_SCALAR_LEN];
+        scalar[0] = 0;
+        let ec = p521::ecdsa::SigningKey::from_bytes(&scalar.into()).unwrap();
+        let seed = [7u8; MLDSA_SEED_LEN];
+        let public = sig_public_key_from_parts(
+            &sig_mldsa_public_key(&seed).unwrap(),
+            ec.verifying_key().to_sec1_point(false).as_bytes(),
+        )
+        .unwrap();
+        let (mut r_hits, mut s_hits) = (0, 0);
+        for i in 0..20_000u32 {
+            let message = i.to_be_bytes();
+            let prepared = sign_prepare(&public, b"pqc/zero/v1", &message).unwrap();
+            let sig: p521::ecdsa::Signature = ec.sign_prehash(prepared.prehash()).unwrap();
+            let raw = sig.to_bytes();
+            let (r_zero, s_zero) = (raw[..2] == [0, 0], raw[66..68] == [0, 0]);
+            if !(r_zero || s_zero) {
+                continue;
+            }
+            r_hits += usize::from(r_zero);
+            s_hits += usize::from(s_zero);
+            let out = sign_finish(prepared, &seed, &raw, EcdsaSignatureFormat::Raw).unwrap();
+            assert_eq!(verify(&public, b"pqc/zero/v1", &message, &out), Ok(()));
+            // The DER holds r without its zero bytes (at most 64 value bytes).
+            let parsed = parse_ecdsa_der(&out[SUITE_ID_LEN + MLDSA87_SIGNATURE_LEN..]).unwrap();
+            let r = parsed.r().to_bytes();
+            assert_eq!(r[..2] == [0, 0], r_zero);
+            if r_hits >= 2 && s_hits >= 2 {
+                break;
+            }
+        }
+        assert!(
+            r_hits >= 2 && s_hits >= 2,
+            "r hits {r_hits}, s hits {s_hits}"
+        );
     }
 
     /// Builds `SEQUENCE { INTEGER r, INTEGER s }` from raw INTEGER contents.

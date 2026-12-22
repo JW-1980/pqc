@@ -57,7 +57,7 @@ verifies.
    was signed at prepare time and handed back. A signature over `M'` that exists before the ECDSA
    half is checked is a valid ML-DSA-87 signature on its own: whoever can make the signer sign an
    `M'` of their choosing, or read that value from memory, a log or an exception, holds the
-   stripped half that RFC 10073 §3.2 step 5 and §9.2.1 exist to prevent. Now `sign_finish` checks
+   stripped half that RFC 10073 §9.2.1 describes. The order now used is this library's own, stricter choice within §3.2, not prescribed by the RFC (step 4 makes the halves independent, step 5 only reports an error). Now `sign_finish` checks
    the seed against the public key, then the ECDSA half, signs with ML-DSA only after both pass,
    and verifies the whole; the prepared value is one use, not `Clone`, shows no content in `Debug`,
    and nothing returns the ML-DSA half on its own. The same holds in WebAssembly and TypeScript

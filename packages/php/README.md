@@ -56,7 +56,7 @@ servers that run PHP only store ciphertext and check signatures. So there is **n
   hybrid P-384 points; this package checks the length and the `0x04` tag itself before it hands a
   point to OpenSSL, which then checks the coordinates and the curve equation.
 - **Signatures are malleable by anyone.** `verify` accepts high S (RFC 10073 does not require low
-  S; the RFC's own vector is high-S), so anyone, not only the signer, can turn a valid signature
+  S; in the RFC's P-521 example `s` (empty ctx) is high-S and `sWithContext` is low-S), so anyone, not only the signer, can turn a valid signature
   into a second valid one for the same message. Never use signature bytes as a unique id, a
   deduplication or database key or a replay token; identify the signed message (`docs/security.md`,
   rule 2).

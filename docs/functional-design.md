@@ -182,7 +182,7 @@ offers, next to `sign`:
 | `sign_prepare(public_key, purpose, message)` | the composite public key, the purpose, the message | `M'` and `SHA-512(M')`; **no signature of any kind** |
 | `sign_finish(prepared, mldsa_seed, ecdsa_signature, format)` | the prepared value (one use), the 32-byte ML-DSA seed, and the signature of the external key over `M'` (a signer that hashes by itself, such as WebCrypto `subtle.sign` with `SHA-512`) or over `SHA-512(M')` (a signer that takes a digest), as DER or as `r ‖ s` (66 + 66 bytes) | the composite signature of §4.2, in the same bytes `sign` would give |
 
-**Order inside `sign_finish`** (RFC 10073 §3.2 step 5, §9.2.1): (1) the seed must belong to the ML-DSA half of the
+**Order inside `sign_finish`** (this library's own, stricter choice within RFC 10073 §3.2, not prescribed by it: step 4 makes the two halves independent and step 5 only reports an error; the reason is §9.2.1): (1) the seed must belong to the ML-DSA half of the
 public key given to `sign_prepare` (`InvalidKey` otherwise, before anything is signed); (2) the ECDSA signature is
 parsed strictly in the stated format (`Malformed`), converted to low S and verified over `M'` with the public
 key's P-521 point (`VerifyFailed`); (3) only then the ML-DSA-87 half is signed (hedged); (4) the whole composite

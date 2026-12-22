@@ -398,8 +398,9 @@ function finishWith(inner: wasm.PreparedSignature, seed: Uint8Array, raw: Uint8A
  * ML-DSA half of the public key given to {@link signPrepare} (`InvalidKey`), parses the ECDSA
  * signature and verifies it (`Malformed`, `VerifyFailed`), signs with ML-DSA only then, and
  * verifies the whole. `rawSignature` must be exactly 132 bytes `r || s` (what WebCrypto
- * returns); DER is not recognised. One use: the prepared signature is spent by the call,
- * also when it fails. The seed is copied into WebAssembly memory and that copy is wiped;
+ * returns); DER is not recognised. One use: the prepared signature is spent by a call that reaches
+ * the core, also when that call fails; a wrong argument type or length (`seed`, `rawSignature`) is
+ * refused first and does not spend it. The seed is copied into WebAssembly memory and that copy is wiped;
  * the caller's own array is the caller's to wipe.
  */
 export function signFinish(prepared: PreparedSignature, seed: Uint8Array, rawSignature: Uint8Array): Uint8Array {
@@ -485,30 +486,36 @@ export async function signWithWebCryptoKey(
   key: CryptoKey,
   subtle?: SubtleCrypto,
 ): Promise<Uint8Array> {
-  const s = bytes(seed, 'InvalidKey', 'seed');
-  const checked = checkSigningKey(key);
-  const webCrypto = subtle ?? defaultSubtle();
-  const state = typeof prepared === 'object' && prepared !== null ? preparedState.get(prepared) : undefined;
-  if (state === undefined) {
-    throw new ExternalSignerError('BadArgument', 'prepared must come from signPrepare()');
-  }
-  const mPrime = state.m.slice();
-  const inner = takePrepared(prepared);
-  let raw: Uint8Array;
+  // Own copy of the seed: the caller's array may be changed or wiped while the signer awaits, and
+  // this function never changes it.
+  const s = bytes(seed, 'InvalidKey', 'seed').slice();
   try {
-    raw = new Uint8Array(await webCrypto.sign(WEBCRYPTO_ALGORITHM, checked, mPrime));
-  } catch (error) {
-    inner.free();
-    if (error instanceof Error && error.name === 'NotSupportedError') {
-      throw new ExternalSignerError('P521Unsupported', 'this runtime cannot sign with ECDSA P-521 / SHA-512', {
-        cause: error,
-      });
+    const checked = checkSigningKey(key);
+    const webCrypto = subtle ?? defaultSubtle();
+    const state = typeof prepared === 'object' && prepared !== null ? preparedState.get(prepared) : undefined;
+    if (state === undefined) {
+      throw new ExternalSignerError('BadArgument', 'prepared must come from signPrepare()');
     }
-    throw error;
+    const mPrime = state.m.slice();
+    const inner = takePrepared(prepared);
+    let raw: Uint8Array;
+    try {
+      raw = new Uint8Array(await webCrypto.sign(WEBCRYPTO_ALGORITHM, checked, mPrime));
+    } catch (error) {
+      inner.free();
+      if (error instanceof Error && error.name === 'NotSupportedError') {
+        throw new ExternalSignerError('P521Unsupported', 'this runtime cannot sign with ECDSA P-521 / SHA-512', {
+          cause: error,
+        });
+      }
+      throw error;
+    }
+    if (raw.length !== RAW_ECDSA_SIGNATURE_LENGTH) {
+      inner.free();
+      throw new PqcError('Malformed', `the signer returned ${raw.length} bytes, expected ${RAW_ECDSA_SIGNATURE_LENGTH} (r || s)`);
+    }
+    return finishWith(inner, s, raw);
+  } finally {
+    s.fill(0);
   }
-  if (raw.length !== RAW_ECDSA_SIGNATURE_LENGTH) {
-    inner.free();
-    throw new PqcError('Malformed', `the signer returned ${raw.length} bytes, expected ${RAW_ECDSA_SIGNATURE_LENGTH} (r || s)`);
-  }
-  return finishWith(inner, s, raw);
 }

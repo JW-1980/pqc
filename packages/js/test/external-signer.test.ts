@@ -124,20 +124,58 @@ test('high S from the signer is accepted and emitted as low S', async () => {
   assert.equal(seenHigh, 6);
 });
 
-test('leading zero bytes in r or s survive the raw format', async () => {
+test('two leading zero bytes in r or s survive the raw format', async () => {
+  // The first byte of a 66-byte value is zero half of the time (521 bits), so two zero bytes are 1 in 512.
   const { key, seed, publicKey } = await newKey();
-  let hits = 0;
-  for (let i = 0; i < 3000 && hits < 3; i += 1) {
+  let rHits = 0;
+  let sHits = 0;
+  for (let i = 0; i < 20000 && (rHits < 2 || sHits < 2); i += 1) {
     const message = new Uint8Array([i & 0xff, i >> 8]);
     const prepared = pqc.signPrepare(publicKey, PURPOSE, message);
     const raw = await rawFor(key, prepared);
-    if (raw[0] !== 0 && raw[66] !== 0) {
+    const rZero = raw[0] === 0 && raw[1] === 0;
+    const sZero = raw[66] === 0 && raw[67] === 0;
+    if (!rZero && !sZero) {
       continue;
     }
-    hits += 1;
+    rHits += rZero ? 1 : 0;
+    sHits += sZero ? 1 : 0;
     pqc.verify(publicKey, PURPOSE, message, pqc.signFinish(prepared, seed, raw));
   }
-  assert.ok(hits >= 3, `only ${hits} signatures with a leading zero byte in 3000`);
+  assert.ok(rHits >= 2 && sHits >= 2, `r hits ${rHits}, s hits ${sHits}`);
+});
+
+test('a wrong argument type or length does not spend the prepared signature; a seed changed while awaiting does not matter', async () => {
+  const { key, seed, publicKey } = await newKey();
+  const prepared = pqc.signPrepare(publicKey, PURPOSE, new Uint8Array([4]));
+  const raw = await rawFor(key, prepared);
+  assert.throws(() => pqc.signFinish(prepared, seed, raw.subarray(0, 131)), isErr('Malformed'));
+  assert.throws(() => pqc.signFinish(prepared, seed, 'x' as unknown as Uint8Array), isErr('Malformed'));
+  assert.throws(() => pqc.signFinish(prepared, 'x' as unknown as Uint8Array, raw), isErr('InvalidKey'));
+  await assert.rejects(pqc.signWithWebCryptoKey(prepared, 'x' as unknown as Uint8Array, key), isErr('InvalidKey'));
+  // Still usable: the caller's seed is wiped while the signer awaits and the result is still right.
+  const mine = seed.slice();
+  const slow: SubtleCrypto = new Proxy(subtle, {
+    get(target, prop) {
+      if (prop === 'sign') {
+        return async (...args: Parameters<SubtleCrypto['sign']>) => {
+          mine.fill(0);
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          return target.sign(...args);
+        };
+      }
+      const value = Reflect.get(target, prop, target) as unknown;
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const signature = await pqc.signWithWebCryptoKey(prepared, mine, key, slow);
+  pqc.verify(publicKey, PURPOSE, new Uint8Array([4]), signature);
+  // The function did not change the caller's array itself (the test wiped it before).
+  assert.ok(mine.every((b) => b === 0));
+  const kept = seed.slice();
+  const p2 = pqc.signPrepare(publicKey, PURPOSE, new Uint8Array([5]));
+  await pqc.signWithWebCryptoKey(p2, seed, key);
+  assert.deepEqual(seed, kept);
 });
 
 test('a key that is not ECDSA P-521, extractable, or has other usages is refused', async () => {
