@@ -206,8 +206,8 @@ Suites: `vectors` (all applicable cases of `vectors/pqc-v2.json` and the registr
 (including `HpkePqTest`: draft-ietf-hpke-pq-05 Appendix A.6 and the combiner's binding of every
 input, and `RuntimeTest`: wiping with sodium_compat's throwing polyfill in place, and the
 fail-closed self-test with an OpenSSL function disabled, both in a subprocess of the same PHP), `wycheproof` (ML-DSA-87 verify, ML-KEM-1024
-encapsulation keys and known answers, ECDSA P-384/SHA-384 through the strict DER parser and
-OpenSSL, P-384 ECDH points, including all negative cases), `interop` (against the Rust core;
+encapsulation keys and known answers, ECDSA P-521/SHA-512 through the strict DER parser and
+OpenSSL, P-384 and P-521 ECDH points, including all negative cases), `interop` (against the Rust core;
 skipped with a reason if the helper is not built; `PQC_INTEROP_BIN` overrides its path).
 
 Install with a Composer `vcs` repository on the GitHub repository; the root `composer.json` maps

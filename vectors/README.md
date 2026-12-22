@@ -93,7 +93,7 @@ in a vector. The bindings then differ, and no vector can show it: the Rust core 
 invariant of `hpke` 0.15.2's fixed draw; draft-irtf-cfrg-concrete-hybrid-kems-04 §3.1.1 raises an
 exception too), the PHP package draws 80 new bytes (at most four draws in all).
 
-**Signatures are hedged** (ML-DSA-87 with fresh randomness, ECDSA with RFC 6979 and 48 bytes of
+**Signatures are hedged** (ML-DSA-87 with fresh randomness, ECDSA with RFC 6979 and 66 bytes of
 fresh extra input), so `sign` has no success cases: the `verify` success cases and the
 `signatures` list hold signatures the Rust core made once. A binding checks its own signing by
 signing and verifying with its own key (or with a key from `sig_keys`). The PHP package does not

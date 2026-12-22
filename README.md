@@ -7,7 +7,7 @@ Hybrid post-quantum encryption and signatures at security level 5, bytes in and 
 - **sign / verify** (suite `0x0104`): composite ML-DSA-87 + ECDSA P-521 with SHA-512, as in
   RFC 10073 (`id-MLDSA87-ECDSA-P521-SHA512`).
 
-Level 5 (P-384 for the KEMs, P-521 for the signature, decision PQC-AF-31) is the default since 9 December 2026 (decision D12 in the functional design: the
+Level 5 (P-384 for the KEMs, P-521 for the signature, decision PQC-AF-31) is the default since 9 December 2026 for the KEMs and since 22 December 2026 for the signature (decisions D12 and D13 in the functional design: the
 December 2026 NSA advisory doubts the 256-bit curves X25519, Ed25519 and P-256, keeps P-384 and P-521,
 and CNSA 2.0 targets ML-KEM-1024 and ML-DSA-87). The suites `0x0001`, `0x0003`, `0x0101` (level 3) and `0x0103`
 (ML-DSA-87 + ECDSA P-384) are retired: they give `UnsupportedSuite`, and there is no legacy path.

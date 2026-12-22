@@ -104,9 +104,9 @@ Rust tests per target (workspace-flags run):
 | `tests/export.rs` | 6 | oracle exporter reproduces the A.6 exports; A.6 keys through suite `0x0004`; every length; implicit rejection and binding; export and seal frames not interchangeable; errors |
 | `tests/hpke_pq.rs` | 6 | draft-ietf-hpke-pq-05 A.6: ciphersuite ids, keys, `enc` through the real `pqc::seal` path (`hazmat::seal_with_encap_seed`), independent combiner, all encryptions and exports through hpke, independent key schedule |
 | `tests/registry.rs` | 6 | `registry/suites.json` against constants and real sizes; retired and reserved ids refused |
-| `tests/rfc10073.rs` | 6 | RFC 10073 `id-MLDSA87-ECDSA-P384-SHA512`: sizes, public key from private key, signature with context, the RFC's high-S ECDSA half and its low-S form both verify, signing with the RFC key, hedging |
+| `tests/rfc10073.rs` | 6 | RFC 10073 `id-MLDSA87-ECDSA-P521-SHA512`: sizes, public key from private key, signature with context, the RFC's high-S ECDSA half and its low-S form both verify, signing with the RFC key, hedging |
 | `tests/vectors.rs` | 3 | regenerating `pqc-v2.json` reproduces it byte for byte; all 226 cases give their expected result; listed keys and signatures consistent |
-| `tests/wycheproof.rs` | 9 | ML-KEM-1024 (keygen from seed, decaps, encaps, encapsulation keys through `pqc::seal`: 133 accepted, 136 refused with 116 modulus failures), ML-DSA-87 (sign from seed, verify), ECDSA P-384/SHA-384 through the strict DER parser (194 valid, 310 invalid, all as the file says), P-384 ECDH points (771 valid, 18 invalid, 1 acceptable) |
+| `tests/wycheproof.rs` | 9 | ML-KEM-1024 (keygen from seed, decaps, encaps, encapsulation keys through `pqc::seal`: 133 accepted, 136 refused with 116 modulus failures), ML-DSA-87 (sign from seed, verify), ECDSA P-521/SHA-512 through the strict DER parser (232 valid, 310 invalid, all as the file says), P-384 and P-521 ECDH points (P-521: 632 valid, 29 invalid) |
 | `crates/pqc-cli` `tests/cli.rs` | 8 | CLI round trips, 0600 private keys and `open --out` plaintext files, refusal paths, contract vectors |
 | doctest | 1 | crate example |
 

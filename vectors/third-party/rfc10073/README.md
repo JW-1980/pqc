@@ -24,5 +24,6 @@ Format: `m` and `ctx` are base64 (global), and each test has base64 fields. Only
 `crates/pqc/tests/rfc10073.rs`, the unit tests in `crates/pqc/src/sig.rs`, and the PHP and
 JavaScript test suites. Its `sk` (114 bytes: ML-DSA-87 seed || 82-byte RFC 5915
 `ECPrivateKey` without publicKey) is the private-key format of suite `0x0104`; its ECDSA
-signature `s` is low-S and both S forms are accepted by verify (FD §4.2). The X.509 certificate and PKCS #8
+half is high-S in `s` (empty ctx) and low-S in `sWithContext`; both S forms are accepted by verify
+(FD §4.2). The X.509 certificate and PKCS #8
 fields are not used.

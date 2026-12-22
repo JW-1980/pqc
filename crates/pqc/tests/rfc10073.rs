@@ -181,15 +181,15 @@ fn verify_signature_with_context() {
     }
 }
 
-/// The RFC's P-521 ECDSA example signature happens to be low-S (the P-384 example of the earlier
-/// suite was high-S). FIPS 186-5 ECDSA accepts both S forms, so verify does too: the high-S twin
+/// The RFC's P-521 `sWithContext` is low-S (its `s` over an empty ctx is high-S, checked in
+/// the `sig.rs` unit test). FIPS 186-5 ECDSA accepts both S forms, so verify does too: the high-S twin
 /// (`n - s`) verifies as well: composite ML-DSA is not SUF-CMA (RFC 10073 §9.2.2), which
 /// `docs/security.md` documents.
 #[test]
 fn rfc_ecdsa_half_both_s_forms_verify() {
     let v = vector();
     let (r, s) = der_split(&v.s_with_ctx[MLDSA87_SIG..]);
-    assert!(!is_high(&s), "the RFC P-521 example is low-S");
+    assert!(!is_high(&s), "the RFC P-521 sWithContext is low-S");
     let high = negate(&s);
     assert!(is_high(&high));
     let twin = [&v.s_with_ctx[..MLDSA87_SIG], &der_join(&r, &high)].concat();

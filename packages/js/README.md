@@ -12,7 +12,7 @@ Rust core and the PHP package (`docs/functional-design.md`):
   RFC 10073 `id-MLDSA87-ECDSA-P521-SHA512`, hedged ML-DSA signing, RFC 6979 ECDSA with fresh
   additional input.
 
-Security level 5 (FD decision D12). The level-3 suites `0x0001`, `0x0003` and `0x0101` are
+Security level 5 (FD decision D12). The level-3 suites `0x0001`, `0x0003` and `0x0101` and the P-384 signature suite `0x0103` are
 retired (`UnsupportedSuite`); their ids are exported as `RETIRED_SUITE_IDS`.
 
 ESM only, strict TypeScript types, no runtime dependencies.

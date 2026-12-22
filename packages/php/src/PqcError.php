@@ -19,8 +19,8 @@ enum PqcError: string
 
     /**
      * A public key has the wrong length or fails its content checks: the ML-KEM part fails the
-     * FIPS 203 encapsulation-key check (seal keys), or the P-384 part is not an uncompressed
-     * (0x04) point on the curve (seal and signature keys).
+     * FIPS 203 encapsulation-key check (seal keys), or the P-384 part (seal keys) or the P-521 part
+     * (signature keys) is not an uncompressed (0x04) point on the curve.
      */
     case InvalidKey = 'InvalidKey';
 

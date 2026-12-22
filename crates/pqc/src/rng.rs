@@ -8,7 +8,7 @@
 //! P-384 ephemeral scalar. Drawing more means the 48 bytes were zero or at least the group
 //! order (P-384 rejection sampling); that has probability below 2^-189, and the specification
 //! then raises an exception too (draft-irtf-cfrg-concrete-hybrid-kems-04 §3.1.1). Signing:
-//! ml-dsa draws the 32-byte `rnd`, ecdsa the 48-byte RFC 6979 extra input. A draw beyond the
+//! ml-dsa draws the 32-byte `rnd`, ecdsa the 66-byte (one P-521 field element) RFC 6979 extra input. A draw beyond the
 //! supplied bytes, or fewer bytes drawn than supplied ([`FixedRng::finish`]), is a broken
 //! invariant of a pinned dependency and panics rather than yielding predictable bytes. The
 //! HPKE-PQ A.6 known-answer test through `hazmat::seal_with_encap_seed` checks the seal order.

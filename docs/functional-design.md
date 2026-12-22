@@ -157,7 +157,7 @@ M' = "CompositeAlgorithmSignatures2025" || "COMPSIG-MLDSA87-ECDSA-P521-SHA512" |
   composite is EUF-CMA). This needs no private key: **any third party** holding a signature can produce the second
   one (at level 3, with Ed25519's canonical `S`, only the signer could make a different valid signature). Callers
   must never use signature bytes as unique identifiers, deduplication or database keys or replay tokens
-  (`security.md`, rule 2; review L5-5). The RFC's P-521 example happens to be low S; its high-S twin is a vector.
+  (`security.md`, rule 2; review L5-5). In the RFC's P-521 example `s` (empty ctx) is high S and `sWithContext` is low S; the high-S twin of `sWithContext` is a vector.
 - Verification accepts only if **both** verify.
 
 The message-representative construction (and the order and framing of the two halves) is the only
@@ -166,24 +166,48 @@ the `ECPrivateKey` reader are the `ecdsa`, `der` and `sec1` crates (the reader i
 compared byte for byte, so only the canonical form passes), and ML-DSA-87 and P-521 are `ml-dsa` and `p521`. All of it is checked against the RFC's own
 vectors and against Wycheproof (§9).
 
-### 4.2a External ECDSA signer (RFC 10073 §3.2, §9.3)
+### 4.2a External ECDSA signer (RFC 10073 §3.2, §9.2.1, §9.3)
 
 RFC 10073 §3.2 allows the component private keys to live in separate software or hardware keystores, as long as
-the output and the error handling are those of the process in the RFC. For the ECDSA P-521 half in Android
-Keystore or Windows CNG the Rust core (`crates/pqc`, not yet in the WebAssembly build) offers, next to `sign`:
+the output and the error handling are those of the process in the RFC. For an ECDSA P-521 half in a keystore that
+offers ECDSA P-521 with SHA-512 (the W3C WebCrypto `ECDSA` algorithm lists P-521; whether a given Android or
+Windows keystore offers it is not verified here and must be checked by the caller) the Rust core (`crates/pqc`)
+offers, next to `sign`:
 
 | Operation | Input | Output |
 |---|---|---|
 | `sig_mldsa_generate()` | randomness | the 32-byte ML-DSA-87 seed and its 2592-byte public key |
 | `sig_mldsa_public_key(seed)` | the 32-byte seed | the 2592-byte public key; any other seed length is `InvalidKey` |
 | `sig_public_key_from_parts(mldsa_public, p521_point)` | the ML-DSA-87 public key (2592) and the external key's uncompressed SEC1 point (133) | the 2725-byte composite public key; the point is checked as in §6, any failure is `InvalidKey` |
-| `sign_prepare(mldsa_seed, purpose, message)` | | `M'`, `SHA-512(M')` and the finished ML-DSA-87 signature (hedged) |
-| `sign_finish(public_key, purpose, message, prepared, ecdsa_signature, format)` | the signature of the external key over `M'` (a signer that hashes by itself) or over `SHA-512(M')` (a signer that takes a digest), as DER or as `r ‖ s` (66 + 66 bytes) | the composite signature of §4.2, in the same bytes `sign` would give: parsed strictly, converted to low S, re-encoded as DER, and **verified as a whole** before it is returned |
+| `sign_prepare(public_key, purpose, message)` | the composite public key, the purpose, the message | `M'` and `SHA-512(M')`; **no signature of any kind** |
+| `sign_finish(prepared, mldsa_seed, ecdsa_signature, format)` | the prepared value (one use), the 32-byte ML-DSA seed, and the signature of the external key over `M'` (a signer that hashes by itself, such as WebCrypto `subtle.sign` with `SHA-512`) or over `SHA-512(M')` (a signer that takes a digest), as DER or as `r ‖ s` (66 + 66 bytes) | the composite signature of §4.2, in the same bytes `sign` would give |
+
+**Order inside `sign_finish`** (RFC 10073 §3.2 step 5, §9.2.1): (1) the seed must belong to the ML-DSA half of the
+public key given to `sign_prepare` (`InvalidKey` otherwise, before anything is signed); (2) the ECDSA signature is
+parsed strictly in the stated format (`Malformed`), converted to low S and verified over `M'` with the public
+key's P-521 point (`VerifyFailed`); (3) only then the ML-DSA-87 half is signed (hedged); (4) the whole composite
+is verified as `verify` does before it is returned. **Why this order:** an ML-DSA-87 signature over `M'` that
+exists before the ECDSA half has been checked is a valid ML-DSA-87 signature on its own, and it carries no ECDSA
+half. If it could reach a caller, a log, an exception or a JavaScript object, a party that can make a signer sign a
+`M'` of its choosing would hold exactly the stripped half the composite construction exists to prevent (§9.2.1).
+So `sign_prepare` makes no signature, the prepared value is not `Clone` and its `Debug` shows no content,
+`sign_finish` consumes it, the key, purpose and message are fixed inside it (a later change of the caller's message
+buffer changes nothing), and the ML-DSA half is never returned on its own.
+
+**WebAssembly and TypeScript.** `@jw-1980/pqc` offers the same operations: `signPrepare` returns an opaque object
+whose only member is `messageRepresentative()`, `signFinish(prepared, seed, rawSignature)` takes the
+signature as exactly 132 bytes `r ‖ s` (no DER is recognised), is one use, and wipes its own copy of the seed, and
+`signWithWebCryptoKey` accepts a `CryptoKey` only if it is ECDSA P-521, not extractable and usable for `sign`
+only, and itself calls `subtle.sign` with `SHA-512` over `M'` (WebCrypto hashes itself, so it receives `M'`
+and not the digest). If the runtime has no ECDSA P-521, the helper throws a clear error; it never falls back to
+another curve or to a software key by itself (the application decides). Store the ML-DSA seed under a
+non-exportable AES-256-GCM `CryptoKey` and create a fresh P-521 key for each composite key, with a test signature
+under its own purpose. This does **not** protect against script injection (XSS): code that runs in the page can
+call the same `CryptoKey` and the same functions.
 
 `sign_finish` returns `Malformed` when the ECDSA signature does not parse in the stated format (wrong length, not
-strict DER, `r` or `s` zero or not below `n`) and `VerifyFailed` when the result does not verify (a signature of
-another key, over another `M'`, another purpose or message, or an ML-DSA half of another seed), plus the key and
-purpose errors of `verify`. The ECDSA signature is never taken on trust.
+strict DER, `r` or `s` zero or not below `n`), `VerifyFailed` when it does not verify (a signature of another key,
+over another `M'`), and the key and purpose errors of `verify`. The ECDSA signature is never taken on trust.
 
 **The component keys are not to be used on their own anywhere else** (RFC 10073 §9.3, key reuse "MUST be
 avoided"): the hardware P-521 key signs only the `M'` bytes that `sign_prepare` produced, and no other protocol,
@@ -420,7 +444,7 @@ authenticators and the PHP runtime support them.
 | G7 | Streaming or chunked encryption of large payloads | **Declined for v0.1** | Seal a random 32-byte content key and encrypt the payload with a vetted streaming AEAD (for example libsodium `secretstream`), bound to the same purpose. A library chunk format would be a new wire format with its own analysis. Possible later as its own suite. |
 | G8 | Pre-hash / streaming `sign` | **Not needed** | RFC 10073 already pre-hashes: the message enters `M'` only as `SHA-512(M)` (§4.2). `M'` has a fixed length of `32 + 33 + 1 + len(purpose) + 64` bytes whatever the message length (test `checks::message_is_prehashed_with_sha512`). For very large inputs callers sign a **manifest of SHA-256 (or SHA-512) digests** of the parts, with its own purpose label, and verify each part against the signed manifest. A second pre-hash variant would be a different, non-standard signature. |
 | G9 | Multi-signature, threshold, countersignature or detached containers | **Declined** | Container formats belong to the products. `verify` is a pure function: calling it N times over the same message with N keys is safe, and `key_id` is the recommended signer identifier. Combining signatures needs the product's own envelope that lists signers by `key_id`. |
-| G10 | Suite `0x0102` (ML-DSA-65 + ECDSA P-256 with the ECDSA half in hardware) with a two-step API | **Future, in doubt** | Stays reserved. It needs an external-signer API (prepare `M'`, combine with a DER ECDSA signature) and P-256 vectors from RFC 10073. Since D12 a P-256 suite contradicts the reason for level 5; a hardware-bound variant is ML-DSA-87 + ECDSA P-521 with the external-signer API of §4.2a on suite `0x0104`, if the hardware offers P-521 (unknown: the API only fixes the format; Android Keystore and Windows CNG P-521 support is not verified here). |
+| G10 | Suite `0x0102` (ML-DSA-65 + ECDSA P-256 with the ECDSA half in hardware) with a two-step API | **Future, in doubt** | Stays reserved. It needs an external-signer API (prepare `M'`, combine with a DER ECDSA signature) and P-256 vectors from RFC 10073. Since D12 a P-256 suite contradicts the reason for level 5; a hardware-bound variant is ML-DSA-87 + ECDSA P-521 with the external-signer API of §4.2a on suite `0x0104`, if the keystore offers ECDSA P-521 with SHA-512 (unknown for Android Keystore and Windows CNG: not verified here; WebCrypto lists P-521). |
 | G15 | Sender authentication for sealed messages | **Pattern, no API** | HPKE base mode is anonymous by design. Sign the sealed bytes with a purpose-bound signature and verify before opening. |
 
 ## 14. Open questions and unknowns

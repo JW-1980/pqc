@@ -28,7 +28,8 @@ use Jw1980\Pqc\PqcException;
  * - SHA3-256 (empty input), and HMAC with SHA-384 and SHA-512, are available.
  *
  * - P-521 (ECDSA half of suite 0x0104): d = 1 gives the generator G, d = n - 1 gives -G, G is
- *   accepted, G with a changed y and a point with x = p are refused.
+ *   accepted, G with a changed y and a point with x = p are refused; an `ecdsa-with-SHA512` known
+ *   answer made by the OpenSSL command line verifies and its message or signature changed does not.
  *
  * The functions needed for ECDSA verification (`openssl_verify` with SHA-384 and SHA-512) must
  * exist.
@@ -53,6 +54,10 @@ final class Environment
     private const G521_NEG_Y = '00e7c6d6958765c43ffba375a04bd382e426670abbb6a864bb97e85042e8d8c199d368118d66a10bd9bf3aaf46fec052f89ecac38f795d8d3dbf77416b89602e99af';
     /** The field prime p = 2^521 - 1 of P-521. */
     private const P521_FIELD = '01ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff';
+    /** Known answer: a P-521 point and an `ecdsa-with-SHA512` signature made by the OpenSSL command line (throwaway key). */
+    private const ECDSA521_PUBLIC = '0401edfa0c324a945c45fefd81f5789a785eb08c06f490209c132c1996fda7c67d156f5eb0ae26a3f4fd06fef54a25803ef0bedb2fa111eb966e964535a94162c9f0a301238033b1bf1562a88e0caf98b93f208597dd6c54ae24a233e0c8837212fb6e6feadc58bd3b3b30a3024a55fc329f7cf5819ae0eb1f45985bd7cbc3730208ba772b';
+    private const ECDSA521_SIGNATURE = '30818702414cae1b4445b277d6ec3f34a87746414bb53ba2f46d9e04fc591cf7acc5665eeba5c3fe1529d898625d9a9b49c69ab9a678965f66dbadc6b653fe84e23a687ec83a024200d4ef282639a7d4185d0a7c5c0d626d3491fc838b3de7e5abdcd5f60c4198e731baa05cd83f279d7347366cf53aadde5ded9247b45ba23a9e0679312deffafefd55';
+    private const ECDSA521_MESSAGE = 'pqc P-521 SHA-512 self-test';
     /** n - 1 of P-521. */
     private const N521_MINUS_1 = '01fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffa51868783bf2f966b7fcc0148f709a5d03bb5c9b8899c47aebb6fb71e91386408';
     private const GCM_TAG = '530f8afbc74536b9a963b4f1c4cb738b';
@@ -140,6 +145,15 @@ final class Environment
             $xIsP521 = "\x04" . \hex2bin(self::P521_FIELD) . \hex2bin(self::G521_Y);
             if (P521::publicKey($g521) === null || P521::publicKey($off521) !== null || P521::publicKey($xIsP521) !== null) {
                 return 'P-521 public point validation does not behave as required';
+            }
+            $ecPublic = (string) \hex2bin(self::ECDSA521_PUBLIC);
+            $ecSignature = (string) \hex2bin(self::ECDSA521_SIGNATURE);
+            $ecTampered = $ecSignature;
+            $ecTampered[40] = \chr(\ord($ecTampered[40]) ^ 0x01);
+            if (!EcdsaP521::verify($ecPublic, self::ECDSA521_MESSAGE, $ecSignature)
+                || EcdsaP521::verify($ecPublic, self::ECDSA521_MESSAGE . '.', $ecSignature)
+                || EcdsaP521::verify($ecPublic, self::ECDSA521_MESSAGE, $ecTampered)) {
+                return 'P-521 ECDSA/SHA-512 known answer failed';
             }
         } catch (\Throwable $e) {
             while (\function_exists('openssl_error_string') && \openssl_error_string() !== false) {

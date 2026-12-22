@@ -11,7 +11,8 @@
 //! ML-DSA-87 signs `M'` with the Label as its FIPS 204 context (hedged); ECDSA signs `M'` with
 //! SHA-512 (`ecdsa-with-SHA512`, RFC 10073 §6), with an RFC 6979 nonce hedged with 66 fresh
 //! random bytes (RFC 6979 §3.6), and the signer always emits the low-S form. The verifier
-//! accepts both S forms (FIPS 186-5 ECDSA; the RFC 10073 example signatures are high-S).
+//! accepts both S forms (FIPS 186-5 ECDSA; in the RFC 10073 P-521 example `s` (empty ctx) is
+//! high-S and `sWithContext` is low-S).
 //!
 //! Everything cryptographic comes from RustCrypto crates: `ml-dsa` (FIPS 204), `p521` and
 //! `ecdsa` (ECDSA, SEC1 point decoding with the curve check, RFC 6979 nonces, the strict DER
@@ -48,16 +49,25 @@ const SECP521R1: der::asn1::ObjectIdentifier =
 /// Generates a signing key pair: a fresh 114-byte private key (an ML-DSA-87 seed and an
 /// independent P-521 scalar in its ECPrivateKey form) and the 2725-byte public key.
 pub fn sig_generate() -> Result<(SigPrivateKey, Vec<u8>), Error> {
+    sig_generate_with(os_random)
+}
+
+/// [`sig_generate`] with an injectable randomness source (tests only differ from production
+/// in the source). The seed is drawn first, then the scalar in its own draw(s), so the
+/// P-521 scalar never derives from the ML-DSA seed.
+fn sig_generate_with(
+    mut random: impl FnMut(&mut [u8]) -> Result<(), Error>,
+) -> Result<(SigPrivateKey, Vec<u8>), Error> {
     let mut seed = Zeroizing::new([0u8; MLDSA_SEED_LEN]);
-    os_random(seed.as_mut())?;
+    random(seed.as_mut())?;
     // FIPS 186-5 A.4.2 (rejection sampling): draw 521 bits (66 bytes with the top 7 bits of
     // the first byte cleared) and retry until the scalar is in [1, n-1]. A retry happens with
     // probability below 2^-259.
     let mut scalar = Zeroizing::new([0u8; P521_SCALAR_LEN]);
     loop {
-        os_random(scalar.as_mut())?;
+        random(scalar.as_mut())?;
         scalar[0] &= 0x01;
-        if p521::ecdsa::SigningKey::from_bytes(&(*scalar).into()).is_ok() {
+        if signing_key_from_scalar(&scalar).is_some() {
             break;
         }
     }
@@ -114,7 +124,12 @@ pub fn sign(private: &[u8], purpose: &[u8], message: &[u8]) -> Result<Vec<u8>, E
     sign_prepared(
         private,
         &m_prime,
-        |key, m| key.sign_randomized(m, COMPOSITE_LABEL, &mut FixedRng::new(ml_rnd)),
+        |key, m| {
+            let mut rng = FixedRng::new(ml_rnd);
+            let sig = key.sign_randomized(m, COMPOSITE_LABEL, &mut rng);
+            rng.finish();
+            sig
+        },
         |key, prehash| {
             let mut rng = FixedRng::new(ec_rnd);
             let sig: p521::ecdsa::Signature = key
@@ -129,13 +144,22 @@ pub fn sign(private: &[u8], purpose: &[u8], message: &[u8]) -> Result<Vec<u8>, E
 // ---------------------------------------------------------------------------------------
 // External ECDSA signer (RFC 10073 §3.2: "component private keys stored in separate software or
 // hardware keystores"): the ML-DSA-87 half is signed here from its 32-byte seed, the P-521 half
-// by a hardware key (Android Keystore, Windows CNG) that never leaves its module.
+// by a key in a keystore that never leaves its module (WebCrypto; whether other keystores offer
+// ECDSA P-521 with SHA-512 is not verified here).
 //
 // The two component keys must never be used on their own anywhere else, in particular not the
 // P-521 key for another purpose or protocol and not the ML-DSA-87 seed outside this suite
 // (RFC 10073 §9.3 key reuse): a component signature made outside the composite loses the
 // binding of the composite label, the purpose and the other half. `docs/security.md` has the
 // rule for callers.
+//
+// Order of the two steps (RFC 10073 §3.2 step 5: the ML-DSA half is made only after the
+// inputs are known good; §9.2.1: a ML-DSA signature over M' that leaves the process alone is a
+// valid ML-DSA signature of an attacker-chosen message that carries no ECDSA half, i.e. the
+// stripped half the composite exists to prevent): `sign_prepare` returns only `M'` and its
+// hash and makes no signature at all. `sign_finish` checks the seed against the public key,
+// then the ECDSA half, signs with ML-DSA only after both pass, and verifies the whole result.
+// The ML-DSA signature is never exposed on its own.
 
 /// The 32-byte seed of the ML-DSA-87 half of a composite private key, as the signer holds it
 /// when the ECDSA half lives in hardware (RFC 10073 §4.2: the ML-DSA private key is the seed).
@@ -168,93 +192,106 @@ pub fn sig_public_key_from_parts(mldsa_public: &[u8], p521_point: &[u8]) -> Resu
 /// How an external signer encodes its ECDSA signature.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EcdsaSignatureFormat {
-    /// DER `Ecdsa-Sig-Value` (Android Keystore, Windows CNG `BCryptSignHash` with ANSI X9.62
-    /// output where offered), parsed as strictly as in [`verify`].
+    /// DER `Ecdsa-Sig-Value`, parsed as strictly as in [`verify`].
     Der,
-    /// `r || s`, 66 bytes each (IEEE P1363; Windows CNG `NCryptSignHash`, WebCrypto).
+    /// `r || s`, 66 bytes each (IEEE P1363, the output of WebCrypto `subtle.sign`).
     Raw,
 }
 
-/// The output of [`sign_prepare`]: what the external P-521 signer must sign, and the finished
-/// ML-DSA-87 half.
-#[derive(Clone, Debug)]
+/// The state between [`sign_prepare`] and [`sign_finish`]: the public key, purpose and message
+/// are fixed here, so `sign_finish` cannot be given others. It is consumed by `sign_finish`
+/// (one use), is not `Clone`, and its `Debug` shows no content.
 pub struct PreparedSignature {
+    public_key: Vec<u8>,
+    purpose: Vec<u8>,
+    message: Vec<u8>,
     m_prime: Vec<u8>,
     prehash: [u8; 64],
-    mldsa_signature: Vec<u8>,
+}
+
+impl core::fmt::Debug for PreparedSignature {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("PreparedSignature").finish_non_exhaustive()
+    }
 }
 
 impl PreparedSignature {
     /// The message representative `M'` (RFC 10073 §3.2). A signer that hashes by itself
-    /// (`SHA512withECDSA` in the Android Keystore) signs these bytes.
+    /// (WebCrypto `subtle.sign` with `SHA-512`)
+    /// signs these bytes.
     pub fn message_representative(&self) -> &[u8] {
         &self.m_prime
     }
 
-    /// `SHA-512(M')`. A signer that takes a digest (Windows CNG) signs these 64 bytes as they
+    /// `SHA-512(M')`, for a signer that signs a digest. These 64 bytes are signed as they
     /// are, never padded: ECDSA P-521 with SHA-512 is `ecdsa-with-SHA512` over `M'`.
     pub fn prehash(&self) -> &[u8; 64] {
         &self.prehash
     }
-
-    /// The 4627-byte ML-DSA-87 signature over `M'` (hedged), already final.
-    pub fn mldsa_signature(&self) -> &[u8] {
-        &self.mldsa_signature
-    }
 }
 
-/// First step of signing with an external ECDSA key: builds `M'` for `purpose` and `message`
-/// and signs it with the ML-DSA-87 key of the 32-byte `mldsa_seed` (hedged, 32 fresh random
-/// bytes). Errors: [`Error::InvalidPurpose`], [`Error::InvalidKey`] (seed length),
-/// [`Error::RandomnessUnavailable`].
+/// First step of signing with an external ECDSA key: checks `purpose` and the 2725-byte
+/// composite `public_key` (length, and the P-521 point as in [`check_sig_public_key`]) and
+/// builds `M'`. No signature is made. Errors: [`Error::InvalidPurpose`], [`Error::InvalidKey`].
 pub fn sign_prepare(
-    mldsa_seed: &[u8],
+    public_key: &[u8],
     purpose: &[u8],
     message: &[u8],
 ) -> Result<PreparedSignature, Error> {
     let ctx_len = purpose::check(purpose)?;
-    let ml = mldsa_signing_key(mldsa_seed)?;
+    check_sig_public_key(public_key)?;
     let m_prime = message_representative(COMPOSITE_LABEL, ctx_len, purpose, message);
-    let mut rnd = Zeroizing::new([0u8; 32]);
-    os_random(rnd.as_mut())?;
-    let ml_sig = ml
-        .sign_randomized(&m_prime, COMPOSITE_LABEL, &mut FixedRng::new(rnd.as_ref()))
-        .expect("ML-DSA-87 signing cannot fail here");
     Ok(PreparedSignature {
+        public_key: public_key.to_vec(),
+        purpose: purpose.to_vec(),
+        message: message.to_vec(),
         prehash: Sha512::digest(&m_prime).into(),
         m_prime,
-        mldsa_signature: ml_sig.encode().to_vec(),
     })
 }
 
-/// Second step: combines the ML-DSA-87 half of `prepared` with the signature the external key
-/// made over `M'` (or its SHA-512), in `format`. The ECDSA signature is parsed strictly,
-/// converted to low S (what [`sign`] emits) and re-encoded as DER; then the **whole composite
-/// signature is verified** with `public_key`, `purpose` and `message` before it is returned.
-///
-/// Errors: [`Error::Malformed`] when the ECDSA signature does not parse in `format` (wrong
-/// length, not strict DER, `r` or `s` zero or not below `n`); [`Error::VerifyFailed`] when the
-/// result does not verify, which covers a signature of another key, over another `M'`, or
-/// another purpose or message; the key and purpose errors of [`verify`].
+/// Second step. In this order: (1) the 32-byte `mldsa_seed` must belong to the ML-DSA half of
+/// the public key ([`Error::InvalidKey`] otherwise); (2) the external signature is parsed
+/// strictly in `format` ([`Error::Malformed`]), converted to low S and verified over `M'` with
+/// the public key's P-521 point ([`Error::VerifyFailed`]); (3) only then the ML-DSA-87 half is
+/// signed (hedged, 32 fresh random bytes); (4) the whole composite signature is verified with
+/// [`verify`] before it is returned. The signature is the same bytes [`sign`] would give.
 pub fn sign_finish(
-    public_key: &[u8],
-    purpose: &[u8],
-    message: &[u8],
-    prepared: &PreparedSignature,
+    prepared: PreparedSignature,
+    mldsa_seed: &[u8],
     ecdsa_signature: &[u8],
     format: EcdsaSignatureFormat,
 ) -> Result<Vec<u8>, Error> {
+    let ml = mldsa_signing_key(mldsa_seed)?;
+    let (ml_pk, ec_pk) = prepared.public_key.split_at(MLDSA87_PUBLIC_KEY_LEN);
+    if ml.verifying_key().encode().as_slice() != ml_pk {
+        return Err(Error::InvalidKey);
+    }
     let parsed = match format {
         EcdsaSignatureFormat::Der => parse_ecdsa_der(ecdsa_signature),
         EcdsaSignatureFormat::Raw => p521::ecdsa::Signature::try_from(ecdsa_signature).ok(),
     }
     .ok_or(Error::Malformed)?;
     let der = encode_ecdsa_der(&parsed.normalize_s());
+    ecdsa_verify(ec_pk, &prepared.m_prime, &der)?;
+
+    let mut rnd = Zeroizing::new([0u8; 32]);
+    os_random(rnd.as_mut())?;
+    let mut rng = FixedRng::new(rnd.as_ref());
+    let ml_sig = ml
+        .sign_randomized(&prepared.m_prime, COMPOSITE_LABEL, &mut rng)
+        .expect("ML-DSA-87 signing cannot fail here");
+    rng.finish();
     let mut out = Vec::with_capacity(SUITE_ID_LEN + MLDSA87_SIGNATURE_LEN + der.len());
     out.extend_from_slice(&SIG_SUITE_ID.to_be_bytes());
-    out.extend_from_slice(&prepared.mldsa_signature);
+    out.extend_from_slice(&ml_sig.encode());
     out.extend_from_slice(&der);
-    verify(public_key, purpose, message, &out)?;
+    verify(
+        &prepared.public_key,
+        &prepared.purpose,
+        &prepared.message,
+        &out,
+    )?;
     Ok(out)
 }
 
@@ -469,7 +506,13 @@ pub(crate) fn parse_ec_private_key(der: &[u8]) -> Option<p521::ecdsa::SigningKey
     if *ec_private_key_der(scalar) != *der {
         return None;
     }
-    p521::ecdsa::SigningKey::from_bytes(&(*scalar).into()).ok()
+    signing_key_from_scalar(scalar)
+}
+
+/// The signing key of a 66-byte scalar in `[1, n-1]`; the temporary field-element copy is wiped.
+fn signing_key_from_scalar(scalar: &[u8; P521_SCALAR_LEN]) -> Option<p521::ecdsa::SigningKey> {
+    let bytes = Zeroizing::new(p521::FieldBytes::from(*scalar));
+    p521::ecdsa::SigningKey::from_bytes(&bytes).ok()
 }
 
 #[cfg(test)]
@@ -552,6 +595,47 @@ mod tests {
         let der = &s[MLDSA87_SIGNATURE_LEN..];
         assert_eq!(der[..2], [0x30, 0x81]);
         assert_eq!(encode_ecdsa_der(&parse_ecdsa_der(der).unwrap()), der);
+        // The RFC's empty-ctx `s` is high-S (its ECDSA half differs from its low-S twin), and
+        // verify accepts it; `sWithContext` is low-S (checked in tests/rfc10073.rs).
+        let parsed = parse_ecdsa_der(der).unwrap();
+        assert_ne!(
+            parsed.normalize_s(),
+            parsed,
+            "RFC `s` (empty ctx) is high-S"
+        );
+    }
+
+    /// L4: the P-521 scalar comes from its own draw, not from the ML-DSA seed, and a scalar
+    /// outside [1, n-1] is redrawn. A generator that derived the scalar from the seed would
+    /// not produce the bytes this injected source hands out for the second and third draw.
+    #[test]
+    fn scalar_is_drawn_apart_from_the_seed_and_redrawn_when_out_of_range() {
+        let mut draws: Vec<usize> = Vec::new();
+        let (private, public) = sig_generate_with(|buf: &mut [u8]| {
+            draws.push(buf.len());
+            match draws.len() {
+                1 => buf.fill(0x11),
+                // 0x01 ff ... ff is above n: rejected, the scalar is drawn again.
+                2 => {
+                    buf.fill(0xff);
+                    buf[0] = 0xfd; // the generator masks the top byte to 0x01
+                }
+                _ => {
+                    buf.fill(0x22);
+                    buf[0] = 0x00;
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(draws, [32, 66, 66]);
+        let key = private.as_bytes();
+        assert_eq!(&key[..32], &[0x11; 32]);
+        let mut scalar = [0x22u8; 66];
+        scalar[0] = 0x00;
+        assert_eq!(&key[32 + 7..32 + 73], &scalar);
+        assert_ne!(&key[32 + 7..32 + 39], &key[..32]);
+        assert_eq!(sig_public_key(key).unwrap(), public);
     }
 
     /// Builds `SEQUENCE { INTEGER r, INTEGER s }` from raw INTEGER contents.

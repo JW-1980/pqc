@@ -47,18 +47,29 @@ verifies.
    composite. Do not import an existing P-521 key (for example from a certificate) as the ECDSA
    half; generate composite keys with `sig_generate` only. The library cannot detect reuse: it
    accepts any well-formed 114-byte private key. This holds for the **external-signer API**
-   too (`sign_prepare`, `sign_finish`, FD §4.2a): a P-521 key in Android Keystore or Windows CNG
-   that signs the composite's `M'` must sign nothing else, and the ML-DSA-87 seed of that
+   too (`sign_prepare`, `sign_finish`, FD §4.2a): a P-521 key in a keystore (WebCrypto, Android
+   Keystore, ...) that signs the composite's `M'` must sign nothing else, and the ML-DSA-87 seed of that
    composite must be used for nothing else (RFC 10073 §3.2 allows separate key stores, §9.3
    forbids reuse). `sign_finish` verifies the finished composite before returning it, so a wrong
    key, a wrong `M'` or a wrong purpose is an error, but it cannot know where else the hardware
    key is used.
+   *Why `sign_prepare` makes no signature:* in the first version of this API the ML-DSA-87 half
+   was signed at prepare time and handed back. A signature over `M'` that exists before the ECDSA
+   half is checked is a valid ML-DSA-87 signature on its own: whoever can make the signer sign an
+   `M'` of their choosing, or read that value from memory, a log or an exception, holds the
+   stripped half that RFC 10073 §3.2 step 5 and §9.2.1 exist to prevent. Now `sign_finish` checks
+   the seed against the public key, then the ECDSA half, signs with ML-DSA only after both pass,
+   and verifies the whole; the prepared value is one use, not `Clone`, shows no content in `Debug`,
+   and nothing returns the ML-DSA half on its own. The same holds in WebAssembly and TypeScript
+   (opaque prepared object, no ML-DSA signature and no digest visible to JavaScript, seed copy
+   wiped). This protects against a careless or confused caller, not against code running in the
+   same page or process (XSS), which can call the same functions and the same `CryptoKey`.
 2. **Composite signatures are not strongly unforgeable (not SUF-CMA, RFC 10073 §9.2.2).** Three
    reasons: ML-DSA and ECDSA are both randomised here, so every `sign` call yields a different
    valid signature for the same message; the halves of two valid signatures on the same message
    can be recombined into a third; and the verifier **accepts high S**, so anyone can turn a valid
-   signature into another by replacing the ECDSA `s` with `n − s` (the RFC's own test vector is
-   high-S, and RFC 10073 does not require low S). This last one needs no private key: any third
+   signature into another by replacing the ECDSA `s` with `n − s` (the RFC's own empty-ctx example `s` is
+   high-S, its `sWithContext` is low-S, and RFC 10073 does not require low S). This last one needs no private key: any third
    party who sees a signature can make the second one (review L5-5). Never use signature bytes as a unique
    identifier, a deduplication key, a database key or a replay token; identify the signed
    *message* instead. Applications that need SUF-CMA should not use this signature.
@@ -183,6 +194,6 @@ from the tested set (PHP 8.3–8.5, OpenSSL 3.0.13 and 3.5.9, with and without e
 | **Portable backends everywhere** | The `.cargo/config.toml` flags select software backends on native targets too, trading speed for uniformity. They apply only when building inside this workspace. |
 | **Draft standards** | MLKEM1024-P384 (draft-irtf-cfrg-concrete-hybrid-kems-04 on draft-irtf-cfrg-hybrid-kems-12) and its HPKE KEM id `0x0051` (draft-ietf-hpke-pq-05) are drafts. The final RFCs may differ; a change would be a new suite id. RFC 10073 is published. |
 | **Advisory basis of D12** | The move away from X25519/Ed25519 rests on press and expert readings of NSA advisory PP-26-4956, whose text was not read; no attack on 256-bit curves has been published. P-384 is what the advisory still accepts, not a proven-secure choice. |
-| **Hedged signatures** | ML-DSA signing uses 32 fresh random bytes (hedged, FIPS 204) and ECDSA 48 bytes of RFC 6979 additional input. If the OS generator fails, `sign` returns `RandomnessUnavailable`; it never falls back silently. The deterministic variant exists only behind the `hazmat` feature (for vectors). A fresh signature is not verified before it is returned (optional hardening, review F14). |
+| **Hedged signatures** | ML-DSA signing uses 32 fresh random bytes (hedged, FIPS 204) and ECDSA 66 bytes of RFC 6979 additional input. If the OS generator fails, `sign` returns `RandomnessUnavailable`; it never falls back silently. The deterministic variant exists only behind the `hazmat` feature (for vectors). A fresh signature is not verified before it is returned (optional hardening, review F14). |
 | **Randomness source** | `getrandom` (OS generator; `crypto.getRandomValues` on wasm32-unknown-unknown; `random_bytes` in PHP). |
 | **Panics** | ML-DSA signing can in theory fail after its internal rejection-loop bound, and an encapsulation can in theory draw a P-384 scalar of zero or at least the group order (probability below 2⁻¹⁸⁹); the Rust core panics in both cases rather than returning a weaker result or reading unsupplied randomness. The PHP package redraws the scalar instead (at most four draws). |
