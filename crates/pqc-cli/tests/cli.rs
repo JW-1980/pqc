@@ -27,11 +27,10 @@ fn pqc(args: &[&str], stdin: &[u8]) -> Output {
         .spawn()
         .unwrap();
     use std::io::Write;
-    // A usage error ends the process before it reads stdin, so the write can lose that race. The
-    // callers check the exit code and the output.
-    match child.stdin.take().unwrap().write_all(stdin) {
-        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {}
-        written => written.unwrap(),
+    // A usage error makes the binary exit without reading stdin, which can break the pipe
+    // before the write; the caller still checks the exit status and output.
+    if let Err(e) = child.stdin.take().unwrap().write_all(stdin) {
+        assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "{args:?}: {e}");
     }
     child.wait_with_output().unwrap()
 }
