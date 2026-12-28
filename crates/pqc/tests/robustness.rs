@@ -2,14 +2,17 @@
 //! bit-flipped and spliced inputs must give an error (or, where the format has no redundancy,
 //! exactly the result an independent rule predicts) and must never panic or be accepted.
 //!
-//! These are property tests with a deterministic generator, not coverage-guided fuzzing. They
+//! These are property tests, not coverage-guided fuzzing. The input generator is deterministic,
+//! but the valid ciphertexts and signatures that some tests alter are made with OS randomness,
+//! so their bytes differ from run to run. They
 //! run in the normal suite on stable Rust. Longer runs, from the environment:
 //!
 //! * `PQC_FUZZ_ROUNDS`: rounds per test (default 300);
 //! * `PQC_FUZZ_SEED`: number that selects another input sequence (default 0).
 //!
-//! A panic inside pqc fails the test. To reproduce one, run the same test with the same seed and
-//! at least as many rounds; the failure message of an assertion contains the round.
+//! A panic inside pqc fails the test. To retry one, run the same test with the same seed and at
+//! least as many rounds; a failure that depends on the randomised bytes may not come back. The
+//! failure message of an assertion contains the round.
 
 use pqc::suites::*;
 use pqc::{EcdsaSignatureFormat, Error};
@@ -23,8 +26,8 @@ const P521_AT: usize = MLDSA87_PUBLIC_KEY_LEN;
 
 // ------------------------------------------------------------------------- input generator
 
-/// SHA-256 in counter mode over the test's name and `PQC_FUZZ_SEED`: the same inputs on every
-/// machine, and no extra dependency.
+/// SHA-256 in counter mode over the test's name and `PQC_FUZZ_SEED`: the same generator output
+/// on every machine, and no extra dependency.
 struct Gen {
     prefix: Vec<u8>,
     counter: u64,
