@@ -28,9 +28,27 @@ seen in the session named; everything else is under "Not run".
 | CLI | `crates/pqc-cli` | binary `pqc`: key generation (secrets written with mode 0600, never printed), public-key, check, key-id, seal, open (`--out` creates the plaintext file with mode 0600 and refuses an existing file unless `--force`; on Windows no ACL is set), sign, verify |
 | Contract vectors | `vectors/pqc-v2.json` (schema `pqc-vectors-v2`) | 233 cases (verify 62, open 43, kem_decapsulate_export 31, seal 24, check_kem_public_key 16, kem_encapsulate_export 16, check_sig_public_key 14, sig_public_key 12, key_id 6, kem_public_key 5, sign 4), generated only by `cargo run -p pqc --example gen-vectors`; `pqc-v1.json` removed |
 | Registry | `registry/suites.json` (schema `pqc-suites-v2`) | built, reserved and retired suites with sizes |
-| Third-party vectors | `vectors/third-party/` | draft-ietf-hpke-pq-05 Appendix A.6; RFC 10073 (`id-MLDSA87-ECDSA-P521-SHA512`); Wycheproof ML-KEM-1024, ML-DSA-87, ECDSA P-521/SHA-512, P-384 and P-521 ECDH points (provenance and SHA-256 in each README) |
+| Third-party vectors | `vectors/third-party/` | draft-ietf-hpke-pq-05 Appendix A.6; RFC 10073 (`id-MLDSA87-ECDSA-P521-SHA512`); Wycheproof ML-KEM-1024, ML-DSA-87, ECDSA P-521/SHA-512, P-384 and P-521 ECDH points; NIST ACVP ML-KEM-1024 and ML-DSA-87 (provenance and SHA-256 in each README) |
 | Checks | `tools/verify.sh` | every local check of all three packages (below); exits 2 ("INCOMPLETE") when a toolchain is missing |
 | CI | `.github/workflows/ci.yml` | job `verify`: `tools/verify.sh` on `ubuntu-latest`; job `php`: the PHP suite in the official `php:8.3-cli`, `php:8.4-cli` and `php:8.5-cli` images, each with and without ext-sodium (`tools/php-in-docker.sh`). Results on GitHub: see the commit's check runs |
+
+## Run in this session (2026-12-27: NIST ACVP vectors, robustness tests)
+
+Linux x86-64, Rust 1.100.1 (stable), PHP 8.3.6, `CARGO_INCREMENTAL=0`. No change to the wire format, the
+algorithms, the public API or any file under `src/`.
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all --check`; `cargo clippy --workspace --all-targets --all-features -- -D warnings` | both clean |
+| `cargo test --workspace --all-features` | 117 passed, 0 failed, 0 ignored |
+| NIST ACVP in Rust (`crates/pqc/tests/acvp.rs`) | all 327 vendored tests give NIST's result: ML-KEM-1024 key generation 25, encapsulation 50, decapsulation 52, encapsulation-key check 20, decapsulation-key check 20; ML-DSA-87 key generation 25, signing 90 (byte for byte), verification 45. They run against `ml-kem` and `ml-dsa`, the crates pqc uses; this is **not** a CAVP/ACVP validation. HashML-DSA and signing from expanded private keys are not covered (`vectors/third-party/acvp/README.md`) |
+| NIST ACVP in PHP (`tests/AcvpTest.php`) | 30 of the 45 verifications (external and internal; external mu has no entry point there), encapsulation 50, encapsulation-key check 20: all give NIST's result |
+| Robustness tests (`crates/pqc/tests/robustness.rs`, 8 tests; `crates/pqc-verify/tests/robustness.rs`, 3 tests) | passed: no panic and no wrong acceptance. Random, truncated, extended and bit-flipped inputs for `open`, `kem_decapsulate_export`, `verify`, the public-key checks, the ECDSA DER and raw readers and the private-key parser, compared with rules written out in the tests. Deterministic; 300 rounds per test by default (`PQC_FUZZ_ROUNDS`, `PQC_FUZZ_SEED` for more) |
+| PHP: `vendor/bin/pint --test`, `vendor/bin/phpunit --fail-on-skipped` with the Rust interop helper | pint passed; OK, 201 tests, 4980 assertions, none skipped |
+
+Not run in this session: the JavaScript package (not touched), clippy for wasm32, the run with default
+features only, the run without the workspace `--cfg` flags, the MSRV check, `cargo audit`, other PHP versions,
+mutation checks of the new tests.
 
 ## Run in this session (2026-12-22, PQC-AF-31: signature suite 0x0104, ML-DSA-87 + ECDSA P-521)
 
@@ -256,7 +274,8 @@ Rust core, WebAssembly/TypeScript and the wire formats conform to the specificat
   browser tests.
 - **Windows, macOS, Android, aarch64**: no build or test.
 - **MSRV below 1.88**: not tried.
-- **Timing / constant-time analysis**: none. **Fuzzing**: none. **Rust benchmarks**: none (PHP
+- **Timing / constant-time analysis**: none. **Fuzzing**: no coverage-guided fuzzing (cargo-fuzz or similar); only the
+  deterministic robustness tests above. **Rust benchmarks**: none (PHP
   timings in `packages/php/README.md`).
 - **`RandomnessUnavailable` in Rust**: not tested (the OS generator cannot be made to fail from
   a test); the JS suite tests a failing `crypto.getRandomValues`. **PHP**: a failing
@@ -264,7 +283,8 @@ Rust core, WebAssembly/TypeScript and the wire formats conform to the specificat
 - **The P-384 scalar out-of-range path** (probability below 2⁻¹⁸⁹; core panics, PHP redraws): no
   test reaches the core's panic; the PHP redraw is tested with a test-only randomness source
   (`ApiTest::testOutOfRangeScalarDrawIsRetried`).
-- **Wycheproof `mldsa_87_sign_noseed_test.json`**, ACVP/NIST vectors: not vendored.
+- **Wycheproof `mldsa_87_sign_noseed_test.json`**, and the ACVP HashML-DSA and expanded-key signing groups: not
+  vendored.
 - **PHP on OpenSSL other than 3.0.13 and 3.5.9**, OpenSSL 1.1.1 or LibreSSL (refused by the
   runtime self-test), or PHP on Windows/macOS: not run. The PHP mutation table above was run on
   3.0.13 only.

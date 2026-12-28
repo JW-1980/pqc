@@ -6,6 +6,7 @@
 | `third-party/hpke-pq/` | HPKE-PQ draft-05 Appendix A.6: MLKEM1024-P384 / HKDF-SHA384 / AES-256-GCM, the ciphersuite of suite `0x0002` | IETF draft, see its README |
 | `third-party/rfc10073/` | Composite-signature vectors (RFC 10073), case `id-MLDSA87-ECDSA-P521-SHA512` | LAMPS WG, see its README |
 | `third-party/wycheproof/` | ML-KEM-1024, ML-DSA-87, ECDSA P-521/SHA-512, P-384 ECDH and P-521 ECDH point vectors, valid and invalid | C2SP/wycheproof, see its README |
+| `third-party/acvp/` | ML-KEM-1024 (key generation, encapsulation, decapsulation, key checks) and ML-DSA-87 (key generation, signing, verification) vectors, valid and invalid | NIST (usnistgov/ACVP-Server), see its README |
 
 `pqc-v1.json` (schema `pqc-vectors-v1`: the level-3 suites `0x0001`, `0x0003` and `0x0101`) was
 removed on 9 December 2026 together with those suites (FD D12). There is no legacy path: a binding
